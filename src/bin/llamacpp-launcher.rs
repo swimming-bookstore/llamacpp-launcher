@@ -1,4 +1,5 @@
 //! `llamacpp-launcher launch pi --model flint`
+//! `llamacpp-launcher launch pi --model inkling`
 //!
 //! Installs llama.cpp under `~/.llamacpp-launcher/llama` and Pi into
 //! `~/.local/bin` if they are missing, starts the router, and execs Pi.
@@ -156,7 +157,7 @@ impl CommandExecute for Uninstall {
 
 #[derive(Debug, Parser)]
 struct Server {
-    /// Model to load. Only `flint`; Q4 / Q8 / BF16 is picked from RAM.
+    /// Model to load: `flint` or `inkling`. The quant is picked from RAM.
     #[clap(long)]
     model: String,
     #[clap(long, default_value = DEFAULT_HOST)]
@@ -188,20 +189,79 @@ impl Server {
         Machine::detect().offload()
     }
 
-    async fn ensure(&self) -> anyhow::Result<String> {
-        if !self.model.eq_ignore_ascii_case("flint") {
-            anyhow::bail!("only `flint` is supported (got `{}`)", self.model);
-        }
-        llamacpp::install::ensure(&APP, self.planner.clone()).await?;
-        let hf = llamacpp::catalog::flint_hf(self.offload())?;
+    fn context(&self, choice: &llamacpp::catalog::ModelChoice) -> Option<u32> {
+        self.ctx.or(choice.ctx)
+    }
+
+    async fn ensure(&self) -> anyhow::Result<(String, llamacpp::catalog::ModelChoice)> {
+        let choice = llamacpp::catalog::resolve(&self.model, self.offload())?;
         let base = common::router_url(&self.host, self.port);
-        self.ensure_server(&base, &hf).await?;
-        Ok(base)
+        self.stop_if_needed(&base, &choice).await?;
+        llamacpp::install::ensure(&APP, self.planner.clone()).await?;
+        self.ensure_server(&base, &choice).await?;
+        Ok((base, choice))
+    }
+
+    /// Stop a server this launcher owns when it cannot serve `choice`. A
+    /// foreign server on the port is left alone and reported.
+    async fn stop_if_needed(
+        &self,
+        base: &str,
+        choice: &llamacpp::catalog::ModelChoice,
+    ) -> anyhow::Result<()> {
+        let ours = llama_server_running();
+        let disk_old = ours && !common::llama_is_current();
+        let conflict = self.conflict(base, &choice.hf).await?;
+        if !disk_old && conflict.is_none() {
+            return Ok(());
+        }
+        if ours {
+            if let Some(reason) = conflict {
+                eprintln!("{reason}");
+            } else {
+                eprintln!("stopping llama-server so it can be upgraded");
+            }
+            stop_server()?;
+            return Ok(());
+        }
+        if let Some(reason) = conflict {
+            anyhow::bail!("{reason}");
+        }
+        Ok(())
+    }
+
+    /// Why a healthy server cannot be reused. `None` when it is down, or when
+    /// it is new enough and already serving `hf`.
+    async fn conflict(&self, base: &str, hf: &str) -> anyhow::Result<Option<String>> {
+        if !health_ok(base).await {
+            return Ok(None);
+        }
+        let need = llamacpp::catalog::required_llama_build()?;
+        if let Some(have) = running_build(base).await {
+            if have < need {
+                let tag = llamacpp::catalog::pins()?.llama.tag;
+                return Ok(Some(format!(
+                    "llama-server on {base} is b{have}; {tag} or newer is required"
+                )));
+            }
+        }
+        if let Ok(id) = loaded_model_id(base).await {
+            if !llamacpp::catalog::hf_matches(&id, hf) {
+                return Ok(Some(format!(
+                    "llama-server on {base} is serving `{id}`, not `{hf}`"
+                )));
+            }
+        }
+        Ok(None)
     }
 
     /// One llama-server on host:port. Already up → reuse. Already starting →
     /// wait. Otherwise start it in the background and leave it running.
-    async fn ensure_server(&self, base: &str, hf: &str) -> anyhow::Result<()> {
+    async fn ensure_server(
+        &self,
+        base: &str,
+        choice: &llamacpp::catalog::ModelChoice,
+    ) -> anyhow::Result<()> {
         if health_ok(base).await {
             return Ok(());
         }
@@ -212,19 +272,23 @@ impl Server {
         if tcp_open(&self.host, self.port).await {
             anyhow::bail!("{base} is in use by something that is not llama-server");
         }
-        eprintln!("llama-server -hf {hf}");
+        eprintln!("llama-server -hf {}", choice.hf);
         let log = common::log_path();
         if let Some(dir) = log.parent() {
             tokio::fs::create_dir_all(dir).await?;
         }
         let offset = tokio::fs::metadata(&log).await.map(|m| m.len()).unwrap_or(0);
-        let child = self.start_server(hf, &log).await?;
+        let child = self.start_server(choice, &log).await?;
         let pid = child.id().context("llama-server pid")?;
         write_pid(pid)?;
         wait_ready(base, Some(&log), offset, Some(pid)).await
     }
 
-    async fn start_server(&self, hf: &str, log: &Path) -> anyhow::Result<Child> {
+    async fn start_server(
+        &self,
+        choice: &llamacpp::catalog::ModelChoice,
+        log: &Path,
+    ) -> anyhow::Result<Child> {
         let server = which_server()?;
         let log_file = std::fs::OpenOptions::new()
             .create(true)
@@ -237,10 +301,12 @@ impl Server {
             .arg("--port")
             .arg(self.port.to_string())
             .arg("-hf")
-            .arg(hf)
+            .arg(&choice.hf)
             .arg("-ngl")
             .arg(if self.offload() { "999" } else { "0" });
-        if let Some(ctx) = self.ctx {
+        // Inkling's GGUF says 1M. Leave that unset and the cache is huge, and
+        // `--fit` only shrinks device memory, not RAM.
+        if let Some(ctx) = self.context(choice) {
             cmd.arg("--ctx-size").arg(ctx.to_string());
         }
         cmd.stdin(Stdio::null())
@@ -261,7 +327,7 @@ struct Start {
 
 impl Start {
     async fn run(self) -> anyhow::Result<()> {
-        let base = self.server.ensure().await?;
+        let (base, _) = self.server.ensure().await?;
         eprintln!("llama-server on {base}");
         Ok(())
     }
@@ -286,18 +352,27 @@ impl Launch {
         if self.agent != "pi" {
             anyhow::bail!("only `pi` is supported (got `{}`)", self.agent);
         }
-        let base = self.server.ensure().await?;
+        let (base, choice) = self.server.ensure().await?;
         let pi = which_pi()?;
-        let model = match loaded_model(&base).await {
-            Ok(id) => id,
-            Err(_) => llamacpp::catalog::flint_hf(self.server.offload())?,
+        let (model, server_ctx) = match loaded_model(&base).await {
+            Ok(state) => state,
+            Err(_) => (choice.hf.clone(), None),
         };
-        self.launch_pi(&base, &pi, &model).await
+        self.launch_pi(&base, &pi, &model, &choice, server_ctx)
+            .await
     }
 
-    async fn launch_pi(&self, base: &str, pi: &Path, model: &str) -> anyhow::Result<()> {
+    async fn launch_pi(
+        &self,
+        base: &str,
+        pi: &Path,
+        model: &str,
+        choice: &llamacpp::catalog::ModelChoice,
+        server_ctx: Option<u64>,
+    ) -> anyhow::Result<()> {
         if !self.no_configure {
-            configure_pi(base, model, self.server.ctx.map(u64::from)).await?;
+            let ctx = pi_context(&self.server, choice, server_ctx);
+            configure_pi(base, model, choice, ctx).await?;
         }
         let mut args: Vec<String> = self
             .pi_args
@@ -368,6 +443,13 @@ fn stop_server() -> anyhow::Result<()> {
     }
     let _ = std::fs::remove_file(&path);
     if stopped {
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while llama_server_running() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if llama_server_running() {
+            anyhow::bail!("llama-server did not exit");
+        }
         eprintln!("stopped llama-server");
     } else {
         eprintln!("llama-server is not running");
@@ -587,24 +669,61 @@ async fn health_ok(base: &str) -> bool {
     value.get("status").and_then(|v| v.as_str()) == Some("ok")
 }
 
-async fn loaded_model(base: &str) -> anyhow::Result<String> {
+async fn loaded_model(base: &str) -> anyhow::Result<(String, Option<u64>)> {
     let body = http(base, "GET", "/v1/models", None).await?;
     let value: Value = serde_json::from_str(body.trim()).context("parsing /v1/models")?;
-    value
+    let item = value
         .get("data")
         .and_then(|v| v.as_array())
         .and_then(|data| data.first())
-        .and_then(|item| item.get("id"))
+        .context("llama-server listed no models")?;
+    let id = item
+        .get("id")
         .and_then(|v| v.as_str())
         .map(str::to_string)
-        .context("llama-server listed no models")
+        .context("llama-server listed no models")?;
+    let ctx = item
+        .get("meta")
+        .and_then(|meta| meta.get("n_ctx"))
+        .and_then(|v| v.as_u64())
+        .filter(|n| *n > 0);
+    Ok((id, ctx))
+}
+
+async fn loaded_model_id(base: &str) -> anyhow::Result<String> {
+    loaded_model(base).await.map(|(id, _)| id)
+}
+
+async fn running_build(base: &str) -> Option<u32> {
+    let body = http(base, "GET", "/props", None).await.ok()?;
+    let value: Value = serde_json::from_str(body.trim()).ok()?;
+    let info = value.get("build_info")?.as_str()?;
+    common::parse_llama_build(info)
+}
+
+/// Context Pi should believe. Flint leaves the field unset unless `--ctx` was
+/// passed. Inkling always sets it: the server context is not the 1M GGUF value.
+fn pi_context(
+    server: &Server,
+    choice: &llamacpp::catalog::ModelChoice,
+    server_ctx: Option<u64>,
+) -> Option<u64> {
+    if server.ctx.is_none() && choice.ctx.is_none() {
+        return None;
+    }
+    server_ctx.or_else(|| server.context(choice).map(u64::from))
 }
 
 async fn tcp_open(host: &str, port: u16) -> bool {
     TcpStream::connect((host, port)).await.is_ok()
 }
 
-async fn configure_pi(base: &str, model: &str, context: Option<u64>) -> anyhow::Result<()> {
+async fn configure_pi(
+    base: &str,
+    model: &str,
+    choice: &llamacpp::catalog::ModelChoice,
+    context: Option<u64>,
+) -> anyhow::Result<()> {
     // Pi resolves `--model` before its llama.cpp extension talks to the router,
     // so the model has to be in models.json or the flag exits with "not found".
     // An entry named `llama.cpp` is merged into the builtin as long as it does
@@ -612,12 +731,29 @@ async fn configure_pi(base: &str, model: &str, context: Option<u64>) -> anyhow::
     let dir = dirs_pi_agent();
     tokio::fs::create_dir_all(&dir).await?;
 
+    let input = if choice.vision {
+        json!(["text", "image"])
+    } else {
+        json!(["text"])
+    };
     let mut cfg = json!({
         "id": model,
         "name": model,
-        "input": ["text"],
-        "reasoning": false,
+        "input": input,
+        "reasoning": choice.reasoning,
     });
+    if choice.reasoning {
+        // Inkling's template maps these names, plus `none` for Pi's off.
+        cfg["thinkingLevelMap"] = json!({
+            "off": "none",
+            "minimal": "minimal",
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": "max",
+        });
+    }
     if let Some(context) = context.filter(|n| *n > 0) {
         cfg["contextWindow"] = json!(context);
     }

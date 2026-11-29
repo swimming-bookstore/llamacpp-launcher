@@ -1,27 +1,27 @@
 {
   "llama": {
-    "tag": "b11852",
+    "tag": "b12843",
     "url": "https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}",
     "assets": {
       "cpu": {
-        "name": "llama-b11852-bin-ubuntu-x64.tar.gz",
-        "sha256": "6ec84fd5ddf5bee393d27384b9b6acb19a35cbac71b0d22b4d73fc727363fcca"
+        "name": "llama-b12843-bin-ubuntu-x64.tar.gz",
+        "sha256": "742c6c06c363a6f58812d3bef9862a98d3c204ee167cc22edfaa9b1b9e9d386f"
       },
       "rocm": {
-        "name": "llama-b11852-bin-ubuntu-rocm-10.0-x64.tar.gz",
-        "sha256": "7996c4e21a1908f63e379c562b3fceb22334b00bdcf36cfcce9469a1b5d120a0"
+        "name": "llama-b12843-bin-ubuntu-rocm-10.0-x64.tar.gz",
+        "sha256": "36bae80f4128e36c128bf703fedc2b6beb0599372f7ff62a66a7d3c583352993"
       },
       "vulkan": {
-        "name": "llama-b11852-bin-ubuntu-vulkan-x64.tar.gz",
-        "sha256": "0705bcc04f785e011db5bca92680f7fe3ba9bd08397d3d687e5ad4382e9e857d"
+        "name": "llama-b12843-bin-ubuntu-vulkan-x64.tar.gz",
+        "sha256": "b33a0a9de135c41e980dc9d4247dc4e556d98578b6eb9bbd5e72fa8bb3903252"
       },
       "macos-arm64": {
-        "name": "llama-b11852-bin-macos-arm64.tar.gz",
-        "sha256": "a02627e81f30e6eb9f72424c5556caf08fb0d018d593698fd0b6b18e1950b4cf"
+        "name": "llama-b12843-bin-macos-arm64.tar.gz",
+        "sha256": "4804463fe30a0800df83cca3d96f0d5227ef1be6319a7544b70220bfc15c48e4"
       },
       "macos-x64": {
-        "name": "llama-b11852-bin-macos-x64.tar.gz",
-        "sha256": "db1899be63b05abb9dc44192c7b8e3bd22255f15bb29623edb5d384caa36ce15"
+        "name": "llama-b12843-bin-macos-x64.tar.gz",
+        "sha256": "673affdd509fadf07b73533cf56de24f6ddbc0617b09623ca48616090612a64b"
       }
     }
   },
@@ -49,6 +49,18 @@
       { "hf": "BF16", "gib": 80 },
       { "hf": "Q8_0", "gib": 42 },
       { "hf": "Q4_K_M", "gib": 24 }
+    ]
+  },
+  "inkling": {
+    "repo": "ggml-org/Inkling-2-Mini-GGUF",
+    "vision": true,
+    "reasoning": true,
+    "ctx": 131072,
+    "ctx_min": 32768,
+    "quants": [
+      { "hf": "BF16", "gib": 53 },
+      { "hf": "Q8_0", "gib": 28 },
+      { "hf": "NVFP4", "gib": 18 }
     ]
   }
 }

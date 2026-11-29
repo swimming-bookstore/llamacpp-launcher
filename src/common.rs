@@ -82,6 +82,13 @@ pub fn sd_dir() -> PathBuf {
     dir().join("sd")
 }
 
+/// ROCm user-space that the stable-diffusion.cpp ROCm zip does not ship.
+/// The wheels unpack here so their `$ORIGIN/../../_rocm_sdk_core/lib` rpath
+/// resolves without a Python install.
+pub fn rocm_dir() -> PathBuf {
+    dir().join("rocm")
+}
+
 pub fn sd_server_path() -> PathBuf {
     sd_dir().join("sd-server")
 }

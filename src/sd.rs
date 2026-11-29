@@ -2,8 +2,10 @@
 //!
 //! The release is a zip of `sd-server` and the libraries it loads from
 //! `$ORIGIN`, so the tree stays together under `~/.llamacpp-launcher/sd`.
-//! Linux CPU and Vulkan builds from the newest pin need glibc 2.43; an older
-//! host gets the last Ubuntu 24.04 pin instead of a binary that will not start.
+//! The ROCm zip was linked against AMD's wheel runtime and does not contain
+//! `libhipblas.so.3`; that runtime is fetched beside it. Linux CPU and Vulkan
+//! builds from the newest pin need glibc 2.43; an older host gets the last
+//! Ubuntu 24.04 pin instead of a binary that will not start.
 //! Weights are separate files. `sd-server` has no `-hf`, so each one is fetched
 //! here, with a progress line, and checked against the pin before the server
 //! is started.
@@ -24,6 +26,9 @@ pub fn ensure_server(backend: &str, staged: Option<&Path>) -> anyhow::Result<Pat
     let dest = common::sd_dir();
     let server = dest.join("sd-server");
     if server.is_file() && installed_tag(&dest).as_deref() == Some(tag.as_str()) {
+        if backend == "rocm" {
+            crate::rocm::ensure_runtime()?;
+        }
         return Ok(server);
     }
     if server.is_file() {
@@ -53,6 +58,9 @@ pub fn ensure_server(backend: &str, staged: Option<&Path>) -> anyhow::Result<Pat
         return Err(err);
     }
     std::fs::write(dest.join("tag"), format!("{tag}\n"))?;
+    if backend == "rocm" {
+        crate::rocm::ensure_runtime()?;
+    }
     Ok(dest.join("sd-server"))
 }
 

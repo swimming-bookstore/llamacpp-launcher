@@ -543,6 +543,16 @@ fn start_sd(
         // A small card cannot hold the diffusion model. RAM is the fallback.
         cmd.arg("--offload-to-cpu");
     }
+    // The ROCm zip's RUNPATH still points at the GitHub Actions venv. The
+    // wheels live under ~/.llamacpp-launcher/rocm; this is how the loader
+    // finds libhipblas.so.3. A CPU or Vulkan build has no such directory.
+    if let Some(libs) = llamacpp::rocm::library_path() {
+        let path = match std::env::var("LD_LIBRARY_PATH") {
+            Ok(existing) if !existing.is_empty() => format!("{libs}:{existing}"),
+            _ => libs,
+        };
+        cmd.env("LD_LIBRARY_PATH", path);
+    }
     cmd.stdin(Stdio::null())
         .stdout(log_file.try_clone()?)
         .stderr(log_file)

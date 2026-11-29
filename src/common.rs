@@ -51,6 +51,56 @@ pub fn llama_server_path() -> PathBuf {
     llama_dir().join("llama-server")
 }
 
+/// Host glibc, as `major * 1000 + minor`. macOS has none. Read from libc so a
+/// chroot or a newer loader is what decides, not `/etc/os-release`.
+pub fn glibc() -> Option<(u32, u32)> {
+    #[cfg(target_os = "linux")]
+    {
+        let version = unsafe { std::ffi::CStr::from_ptr(libc::gnu_get_libc_version()) };
+        parse_glibc(version.to_str().ok()?)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+pub fn parse_glibc(text: &str) -> Option<(u32, u32)> {
+    let (major, minor) = text.trim().split_once('.')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
+/// `have >= need` for `major.minor` strings. Missing host glibc does not pass.
+pub fn glibc_at_least(need: &str) -> bool {
+    match (glibc(), parse_glibc(need)) {
+        (Some(have), Some(need)) => have >= need,
+        _ => false,
+    }
+}
+
+pub fn sd_dir() -> PathBuf {
+    dir().join("sd")
+}
+
+pub fn sd_server_path() -> PathBuf {
+    sd_dir().join("sd-server")
+}
+
+pub fn sd_models_dir() -> PathBuf {
+    dir().join("sd-models")
+}
+
+pub fn sd_pid_path() -> PathBuf {
+    dir().join("sd-server.pid")
+}
+
+pub fn sd_log_path() -> PathBuf {
+    dir().join("sd-server.log")
+}
+
+/// `sd-server`'s own default. Not 9931, which llama-server uses.
+pub const SD_PORT: u16 = 1234;
+
 pub fn pi_path() -> PathBuf {
     bin_dir().join("pi-coding-agent").join("pi")
 }
@@ -126,7 +176,10 @@ pub fn installed_llama_build() -> Option<u32> {
 
 /// True when the installed binary is at least the catalog pin.
 pub fn llama_is_current() -> bool {
-    match (installed_llama_build(), crate::catalog::required_llama_build()) {
+    match (
+        installed_llama_build(),
+        crate::catalog::required_llama_build(),
+    ) {
         (Some(have), Ok(need)) => have >= need,
         _ => false,
     }
@@ -142,5 +195,13 @@ mod tests {
         assert_eq!(parse_llama_build(version), Some(12843));
         assert_eq!(parse_llama_build("b12843-918fe468d"), Some(12843));
         assert_eq!(parse_llama_build("version: 1.1.0-dev"), None);
+    }
+
+    #[test]
+    fn glibc_compares_major_then_minor() {
+        assert_eq!(parse_glibc("2.41"), Some((2, 41)));
+        assert!(parse_glibc("2.43") <= parse_glibc("2.43"));
+        assert!(parse_glibc("2.41") < parse_glibc("2.43"));
+        assert_eq!(parse_glibc("glibc 2.41"), None);
     }
 }

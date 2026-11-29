@@ -1,5 +1,8 @@
 //! Pins. `catalog.json` is bundled. `LLAMACPP_CATALOG` replaces it without a rebuild.
 //! Flint is `ggml-org/Flint-GGUF`. Inkling is `ggml-org/Inkling-2-Mini-GGUF`.
+//! MiniMax-H3 is the video model for stable-diffusion.cpp: the diffusion GGUF
+//! from `leejet/MiniMax-H3-GGUF`, plus the video VAE, audio VAE, and a text
+//! encoder small enough for this machine.
 //! The quant is picked from RAM (plus VRAM when layers go to the GPU) and passed
 //! as `-hf repo:quant`. Inkling is `inkling2_loop`, so the llama.cpp pin has to
 //! be a build that knows that architecture.
@@ -21,6 +24,9 @@ pub struct Pins {
     pub pi: HashMap<String, PiRelease>,
     pub flint: Model,
     pub inkling: Model,
+    pub sd: SdPins,
+    #[serde(rename = "minimax-h3")]
+    pub minimax_h3: MiniMaxH3,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -165,6 +171,8 @@ fn parse(text: &str) -> anyhow::Result<Pins> {
         anyhow::bail!("catalog.json flint is missing");
     }
     require_model("inkling", &pins.inkling)?;
+    require_sd(&pins.sd)?;
+    require_minimax(&pins.minimax_h3)?;
     parse_tag_build(&pins.llama.tag)?;
     Ok(pins)
 }
@@ -193,6 +201,271 @@ fn require_sha256(field: &str, value: &str) -> anyhow::Result<()> {
     } else {
         anyhow::bail!("catalog.json {field} must be 64 hex chars")
     }
+}
+
+/// One stable-diffusion.cpp release. `glibc` is what its Linux binaries need.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SdRelease {
+    pub tag: String,
+    pub glibc: String,
+    pub assets: HashMap<String, LlamaFile>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct SdPins {
+    pub repo: String,
+    pub url: String,
+    pub releases: HashMap<String, SdRelease>,
+}
+
+/// A weight file. `name` is the path inside the repo; `file` is the local name
+/// when that path has a directory in it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct Weight {
+    #[serde(default)]
+    pub repo: String,
+    pub name: String,
+    #[serde(default)]
+    pub file: String,
+    pub size: u64,
+    pub sha256: String,
+    /// Memory mark, in GiB, for a component that has more than one size.
+    #[serde(default)]
+    pub gib: u64,
+    /// ClipProj (or another connector) this encoder needs. Empty for the 32B encoder.
+    #[serde(default)]
+    pub connector: String,
+}
+
+impl Weight {
+    pub fn file_name(&self) -> &str {
+        if !self.file.is_empty() {
+            return &self.file;
+        }
+        self.name.rsplit('/').next().unwrap_or(&self.name)
+    }
+
+    pub fn url(&self, repo: &str) -> String {
+        let repo = if self.repo.is_empty() {
+            repo
+        } else {
+            &self.repo
+        };
+        format!("https://huggingface.co/{repo}/resolve/main/{}", self.name)
+    }
+}
+
+/// MiniMax-H3, the video model. Diffusion and the text encoder have a few
+/// sizes; the VAEs do not.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct MiniMaxH3 {
+    pub repo: String,
+    pub diffusion: Vec<Weight>,
+    pub llm: Vec<Weight>,
+    pub connector: Weight,
+    pub vision: Weight,
+    pub vae: Weight,
+    pub audio_vae: Weight,
+}
+
+/// What `sd-server` should load for this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoChoice {
+    pub diffusion: Weight,
+    pub llm: Weight,
+    /// Set when the text encoder is not the 32B MiniMax-H3 encoder.
+    pub connector: Option<Weight>,
+    pub vision: Option<Weight>,
+    pub vae: Weight,
+    pub audio_vae: Weight,
+}
+
+fn require_sd(sd: &SdPins) -> anyhow::Result<()> {
+    if sd.repo.is_empty() || !sd.url.contains("{tag}") || !sd.url.contains("{name}") {
+        anyhow::bail!("catalog.json sd.url must contain {{tag}} and {{name}}");
+    }
+    let current = sd
+        .releases
+        .get("current")
+        .context("catalog.json sd.releases.current is missing")?;
+    if current.tag.is_empty() {
+        anyhow::bail!("catalog.json sd.releases.current.tag is missing");
+    }
+    parse_glibc_pin(&current.glibc).context("catalog.json sd.releases.current.glibc")?;
+    for (key, release) in &sd.releases {
+        if release.tag.is_empty() {
+            anyhow::bail!("catalog.json sd.releases.{key}.tag is missing");
+        }
+        parse_glibc_pin(&release.glibc)
+            .with_context(|| format!("catalog.json sd.releases.{key}.glibc"))?;
+        for backend in ["cpu", "rocm", "vulkan", "macos-arm64"] {
+            let file = release.assets.get(backend).with_context(|| {
+                format!("catalog.json sd.releases.{key}.assets.{backend} is missing")
+            })?;
+            if file.name.is_empty() {
+                anyhow::bail!("catalog.json sd.releases.{key}.assets.{backend}.name is missing");
+            }
+            require_sha256(
+                &format!("sd.releases.{key}.assets.{backend}.sha256"),
+                &file.sha256,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn parse_glibc_pin(text: &str) -> anyhow::Result<(u32, u32)> {
+    crate::common::parse_glibc(text).with_context(|| format!("`{text}` is not major.minor"))
+}
+
+fn require_minimax(model: &MiniMaxH3) -> anyhow::Result<()> {
+    if model.repo.is_empty() || model.diffusion.is_empty() || model.llm.is_empty() {
+        anyhow::bail!("catalog.json minimax-h3 is missing");
+    }
+    for (field, weight) in [
+        ("connector", &model.connector),
+        ("vision", &model.vision),
+        ("vae", &model.vae),
+        ("audio_vae", &model.audio_vae),
+    ] {
+        require_weight(&format!("minimax-h3.{field}"), weight)?;
+    }
+    for weight in model.diffusion.iter().chain(model.llm.iter()) {
+        require_weight("minimax-h3", weight)?;
+        if weight.gib == 0 {
+            anyhow::bail!("catalog.json minimax-h3 quant `{}` needs gib", weight.name);
+        }
+    }
+    Ok(())
+}
+
+fn require_weight(field: &str, weight: &Weight) -> anyhow::Result<()> {
+    if weight.name.is_empty() || weight.size == 0 {
+        anyhow::bail!(
+            "catalog.json {field} `{}` is missing name or size",
+            weight.name
+        );
+    }
+    require_sha256(&format!("{field}.sha256"), &weight.sha256)
+}
+
+/// stable-diffusion.cpp archive for this OS, arch, backend, and glibc.
+pub fn sd_asset(backend: &str) -> anyhow::Result<(String, crate::gpu::Asset)> {
+    let pins = pins()?;
+    let key = llama_key(backend)?;
+    let release = sd_release(&pins)?;
+    let file = release.assets.get(key).with_context(|| {
+        format!(
+            "catalog.json sd.releases has no `{key}` asset for {}",
+            release.tag
+        )
+    })?;
+    let url = pins
+        .sd
+        .url
+        .replace("{tag}", &release.tag)
+        .replace("{name}", &file.name);
+    Ok((
+        release.tag.clone(),
+        crate::gpu::Asset {
+            name: file.name.clone(),
+            sha256: file.sha256.clone(),
+            url,
+        },
+    ))
+}
+
+/// Newest pinned release whose glibc this host can load. macOS has no glibc
+/// requirement, so it gets `current`.
+fn sd_release(pins: &Pins) -> anyhow::Result<&SdRelease> {
+    if !cfg!(target_os = "linux") {
+        return pins
+            .sd
+            .releases
+            .get("current")
+            .context("catalog.json sd.releases.current is missing");
+    }
+    let mut releases: Vec<&SdRelease> = pins.sd.releases.values().collect();
+    releases.sort_by(|left, right| {
+        parse_glibc_pin(&right.glibc)
+            .unwrap_or((0, 0))
+            .cmp(&parse_glibc_pin(&left.glibc).unwrap_or((0, 0)))
+    });
+    releases
+        .into_iter()
+        .find(|release| crate::common::glibc_at_least(&release.glibc))
+        .with_context(|| {
+            let have = crate::common::glibc()
+                .map(|(major, minor)| format!("{major}.{minor}"))
+                .unwrap_or_else(|| "unknown".into());
+            format!("no stable-diffusion.cpp build runs on glibc {have}")
+        })
+}
+
+/// MiniMax-H3 files for this machine. The largest diffusion and text encoder
+/// that fit are kept; below every mark, the smallest of each.
+pub fn resolve_video(offload: bool) -> anyhow::Result<VideoChoice> {
+    resolve_video_for(Machine::detect(), offload)
+}
+
+fn resolve_video_for(machine: Machine, offload: bool) -> anyhow::Result<VideoChoice> {
+    let model = pins()?.minimax_h3;
+    let gib = video_gib(machine, offload);
+    let diffusion = pick_weight(&model.diffusion, gib)
+        .context("catalog.json minimax-h3.diffusion is empty")?
+        .clone();
+    let llm = pick_weight(&model.llm, gib)
+        .context("catalog.json minimax-h3.llm is empty")?
+        .clone();
+    let connector = if llm.connector.is_empty() {
+        None
+    } else {
+        Some(model.connector.clone())
+    };
+    // The 32B encoder ships its own vision tower. The 4B one does not.
+    let vision = connector.is_some().then(|| model.vision.clone());
+    Ok(VideoChoice {
+        diffusion,
+        llm,
+        connector,
+        vision,
+        vae: model.vae,
+        audio_vae: model.audio_vae,
+    })
+}
+
+fn video_gib(machine: Machine, offload: bool) -> u64 {
+    let ram = machine.ram.unwrap_or(0);
+    let vram = if offload {
+        machine.vram.unwrap_or(0)
+    } else {
+        0
+    };
+    (ram + vram) / (1024 * 1024 * 1024)
+}
+
+fn pick_weight(weights: &[Weight], gib: u64) -> Option<&Weight> {
+    weights
+        .iter()
+        .find(|weight| gib >= weight.gib + HEADROOM_GIB)
+        .or_else(|| weights.last())
+}
+
+/// Every file `choice` needs, in download order.
+pub fn video_files(choice: &VideoChoice) -> Vec<&Weight> {
+    let mut files = vec![
+        &choice.diffusion,
+        &choice.vae,
+        &choice.audio_vae,
+        &choice.llm,
+    ];
+    if let Some(connector) = &choice.connector {
+        files.push(connector);
+    }
+    if let Some(vision) = &choice.vision {
+        files.push(vision);
+    }
+    files
 }
 
 fn host_target() -> anyhow::Result<&'static str> {
@@ -226,9 +499,9 @@ pub fn required_llama_build() -> anyhow::Result<u32> {
 }
 
 pub fn parse_tag_build(tag: &str) -> anyhow::Result<u32> {
-    let digits = tag.strip_prefix('b').filter(|rest| {
-        !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit())
-    });
+    let digits = tag
+        .strip_prefix('b')
+        .filter(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_digit()));
     let Some(digits) = digits else {
         anyhow::bail!("catalog.json llama.tag `{tag}` is not b<digits>");
     };
@@ -243,7 +516,7 @@ pub fn resolve(name: &str, offload: bool) -> anyhow::Result<ModelChoice> {
 fn resolve_for(name: &str, machine: Machine, offload: bool) -> anyhow::Result<ModelChoice> {
     let pins = pins()?;
     let key = canonical_model(name).with_context(|| {
-        format!("only `flint` and `inkling` are supported (got `{name}`)")
+        format!("only `flint`, `inkling`, and `minimax-h3` are supported (got `{name}`)")
     })?;
     let model = match key {
         "flint" => &pins.flint,
@@ -264,8 +537,14 @@ fn canonical_model(name: &str) -> Option<&'static str> {
     match name.to_ascii_lowercase().as_str() {
         "flint" => Some("flint"),
         "inkling" | "inkling2" | "inkling-2" | "inkling-2-mini" => Some("inkling"),
+        "minimax-h3" | "minimax" | "h3" | "minimax_h3" => Some("minimax-h3"),
         _ => None,
     }
+}
+
+/// Video models are served by stable-diffusion.cpp, not llama-server.
+pub fn is_video(name: &str) -> bool {
+    canonical_model(name) == Some("minimax-h3")
 }
 
 /// True when `loaded` is the model `hf` (`repo:quant`) would start.
@@ -296,12 +575,13 @@ fn context(model: &Model, fits: bool) -> Option<u32> {
 
 fn pick<'a>(quants: &'a [Quant], machine: Machine, offload: bool) -> Option<(&'a Quant, bool)> {
     let ram = machine.ram.unwrap_or(0);
-    let vram = if offload { machine.vram.unwrap_or(0) } else { 0 };
+    let vram = if offload {
+        machine.vram.unwrap_or(0)
+    } else {
+        0
+    };
     let gib = (ram + vram) / (1024 * 1024 * 1024);
-    if let Some(quant) = quants
-        .iter()
-        .find(|quant| gib >= quant.gib + HEADROOM_GIB)
-    {
+    if let Some(quant) = quants.iter().find(|quant| gib >= quant.gib + HEADROOM_GIB) {
         return Some((quant, true));
     }
     quants.last().map(|quant| (quant, false))
@@ -409,6 +689,55 @@ mod tests {
             "ggml-org/Inkling-2-Mini-GGUF:BF16"
         );
         assert!(resolve_for("gemma", tight, false).is_err());
+        assert!(is_video("minimax-h3"));
+        assert!(is_video("MiniMax"));
+        assert!(!is_video("inkling"));
+    }
+
+    #[test]
+    fn minimax_h3_shrinks_with_memory() {
+        let tight = Machine {
+            backend: Backend::Cpu,
+            vram: None,
+            ram: Some(24 * 1024 * 1024 * 1024),
+        };
+        let mid = Machine {
+            backend: Backend::Vulkan,
+            vram: Some(16 * 1024 * 1024 * 1024),
+            ram: Some(48 * 1024 * 1024 * 1024),
+        };
+        let large = Machine {
+            backend: Backend::Rocm,
+            vram: Some(48 * 1024 * 1024 * 1024),
+            ram: Some(64 * 1024 * 1024 * 1024),
+        };
+        let small = resolve_video_for(tight, false).unwrap();
+        assert_eq!(
+            small.diffusion.file_name(),
+            "minimax_h3_fl2va_pruned-Q4_K_M.gguf"
+        );
+        assert_eq!(small.llm.file_name(), "Qwen3VL-4B-Instruct-Q8_0.gguf");
+        assert!(small.connector.is_some());
+        assert!(small.vision.is_some());
+        assert_eq!(video_files(&small).len(), 6);
+        let mid = resolve_video_for(mid, true).unwrap();
+        assert_eq!(mid.llm.file_name(), "qwen3vl_32b_minimax_h3-Q2_K_M.gguf");
+        assert!(mid.connector.is_none());
+        let big = resolve_video_for(large, true).unwrap();
+        assert_eq!(big.diffusion.file_name(), "minimax_h3_fl2va-Q4_K_M.gguf");
+        assert_eq!(big.llm.file_name(), "qwen3vl_32b_minimax_h3-Q4_K_M.gguf");
+        assert!(big.vae.url("").contains("Comfy-Org/MiniMax-H3"));
+    }
+
+    #[test]
+    fn sd_asset_names_match_the_pin() {
+        let pins = parse(BUNDLED).unwrap();
+        let current = pins.sd.releases.get("current").unwrap();
+        assert!(current.assets.get("cpu").unwrap().name.contains("26.04"));
+        assert!(current.assets.get("rocm").unwrap().name.contains("rocm"));
+        let older = pins.sd.releases.get("glibc-2.38").unwrap();
+        assert!(older.assets.get("cpu").unwrap().name.contains("24.04"));
+        assert_eq!(older.assets.get("cpu").unwrap().sha256.len(), 64);
     }
 
     #[test]

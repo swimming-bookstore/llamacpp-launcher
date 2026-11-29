@@ -75,11 +75,18 @@ impl Planner for Router {
         let launcher = bin.join("llamacpp-launcher");
 
         let asset = self.llama_asset()?;
-        let llama_sha = self.llama_sha256.clone().unwrap_or_else(|| asset.sha256.clone());
+        let llama_sha = self
+            .llama_sha256
+            .clone()
+            .unwrap_or_else(|| asset.sha256.clone());
         let llama_archive = match &self.llama_tarball {
             Some(path) => ReleaseArchive::from_path(path, &llama_sha)?,
             None => {
-                eprintln!("llama.cpp {} ({})", asset.name, self.selected_backend()?.label());
+                eprintln!(
+                    "llama.cpp {} ({})",
+                    asset.name,
+                    self.selected_backend()?.label()
+                );
                 ReleaseArchive::from_url(Url::parse(&asset.url)?, &llama_sha)?
             }
         };
@@ -99,10 +106,18 @@ impl Planner for Router {
         });
 
         let mut actions: Vec<StatefulAction<Box<dyn Action>>> = vec![
-            CreateDirectory::plan(&bin, None, None, Some(0o755), false).await?.boxed(),
-            CreateDirectory::plan(&dir, None, None, Some(0o755), false).await?.boxed(),
-            FetchAndUnpackTarball::plan(llama_archive, &llama_unpack).await?.boxed(),
-            FetchAndUnpackTarball::plan(pi_archive, &pi_unpack).await?.boxed(),
+            CreateDirectory::plan(&bin, None, None, Some(0o755), false)
+                .await?
+                .boxed(),
+            CreateDirectory::plan(&dir, None, None, Some(0o755), false)
+                .await?
+                .boxed(),
+            FetchAndUnpackTarball::plan(llama_archive, &llama_unpack)
+                .await?
+                .boxed(),
+            FetchAndUnpackTarball::plan(pi_archive, &pi_unpack)
+                .await?
+                .boxed(),
             // llama-server is dynamically linked against the .so files that ship
             // next to it. InstallTree matches a directory suffix, so the tree is
             // the parent of `llama-server` rather than a file name.
@@ -287,7 +302,11 @@ impl Action for InstallContainingTree {
     }
 }
 
-fn find_containing_dir(root: &std::path::Path, file: &str, sibling: Option<&str>) -> Option<PathBuf> {
+fn find_containing_dir(
+    root: &std::path::Path,
+    file: &str,
+    sibling: Option<&str>,
+) -> Option<PathBuf> {
     fn walk(dir: &std::path::Path, file: &str, sibling: Option<&str>, hits: &mut Vec<PathBuf>) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
@@ -312,7 +331,8 @@ fn find_containing_dir(root: &std::path::Path, file: &str, sibling: Option<&str>
     }
     let mut hits = Vec::new();
     walk(root, file, sibling, &mut hits);
-    hits.into_iter().min_by_key(|path| path.components().count())
+    hits.into_iter()
+        .min_by_key(|path| path.components().count())
 }
 
 /// Copy one file. Unlike the framework's `InstallBinary`, this does not `chown root`.

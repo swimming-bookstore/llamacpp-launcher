@@ -1,5 +1,6 @@
 //! `llamacpp-launcher launch pi --model flint`
 //! `llamacpp-launcher launch pi --model inkling`
+//! `llamacpp-launcher launch --model minimax-h3`
 //!
 //! Installs llama.cpp under `~/.llamacpp-launcher/llama` and Pi into
 //! `~/.local/bin` if they are missing, starts the router, and execs Pi.
@@ -19,7 +20,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
 
-use llamacpp::common::{self, DEFAULT_HOST, DEFAULT_PORT, PI_PROVIDER};
+use llamacpp::common::{self, DEFAULT_HOST, DEFAULT_PORT, PI_PROVIDER, SD_PORT};
 use llamacpp::gpu::Machine;
 use llamacpp::planner::Router;
 
@@ -48,7 +49,7 @@ async fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        CommandKind::Stop => match stop_server() {
+        CommandKind::Stop => match stop_owned() {
             Ok(()) => ExitCode::SUCCESS,
             Err(err) => {
                 eprintln!("Error: {err:?}");
@@ -83,7 +84,11 @@ fn exit(result: anyhow::Result<ExitCode>) -> ExitCode {
 }
 
 #[derive(Debug, Parser)]
-#[clap(name = "llamacpp-launcher", version, about = "Launch Pi against a local llama.cpp router")]
+#[clap(
+    name = "llamacpp-launcher",
+    version,
+    about = "Launch Pi against a local llama.cpp router"
+)]
 struct Cli {
     #[clap(flatten)]
     instrumentation: Instrumentation,
@@ -94,11 +99,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum CommandKind {
-    /// Load a model on the router and start a coding agent
+    /// Load a model and start Pi. A video model starts stable-diffusion.cpp instead.
     Launch(Launch),
-    /// Start llama-server in the background without Pi
+    /// Start the server for `--model` without Pi
     Start(Start),
-    /// Stop the llama-server this launcher started
+    /// Stop the server this launcher started
     Stop,
     /// Describe what this install would do
     Plan(Plan),
@@ -157,13 +162,14 @@ impl CommandExecute for Uninstall {
 
 #[derive(Debug, Parser)]
 struct Server {
-    /// Model to load: `flint` or `inkling`. The quant is picked from RAM.
+    /// Model to load: `flint`, `inkling`, or `minimax-h3`. The quant is picked from RAM.
     #[clap(long)]
     model: String,
     #[clap(long, default_value = DEFAULT_HOST)]
     host: String,
-    #[clap(long, default_value_t = DEFAULT_PORT)]
-    port: u16,
+    /// Listen port. A video model defaults to 1234; a chat model defaults to 9931.
+    #[clap(long)]
+    port: Option<u16>,
     /// Context length passed to the router when loading
     #[clap(long)]
     ctx: Option<u32>,
@@ -174,6 +180,9 @@ struct Server {
     /// Do not offload, even when the card has enough video memory
     #[clap(long, conflicts_with = "gpu")]
     cpu: bool,
+    /// Staged stable-diffusion.cpp zip (skips that download)
+    #[clap(long, env = "LLAMACPP_SD_ZIP")]
+    sd_zip: Option<PathBuf>,
     #[clap(flatten)]
     planner: Router,
 }
@@ -189,13 +198,28 @@ impl Server {
         Machine::detect().offload()
     }
 
+    fn port(&self) -> u16 {
+        self.port
+            .unwrap_or(if llamacpp::catalog::is_video(&self.model) {
+                SD_PORT
+            } else {
+                DEFAULT_PORT
+            })
+    }
+
     fn context(&self, choice: &llamacpp::catalog::ModelChoice) -> Option<u32> {
         self.ctx.or(choice.ctx)
     }
 
     async fn ensure(&self) -> anyhow::Result<(String, llamacpp::catalog::ModelChoice)> {
+        if llamacpp::catalog::is_video(&self.model) {
+            anyhow::bail!(
+                "`{}` is a video model; it is not served by llama-server",
+                self.model
+            );
+        }
         let choice = llamacpp::catalog::resolve(&self.model, self.offload())?;
-        let base = common::router_url(&self.host, self.port);
+        let base = common::router_url(&self.host, self.port());
         self.stop_if_needed(&base, &choice).await?;
         llamacpp::install::ensure(&APP, self.planner.clone()).await?;
         self.ensure_server(&base, &choice).await?;
@@ -269,7 +293,7 @@ impl Server {
             eprintln!("waiting for llama-server on {base}");
             return wait_ready(base, None, 0, None).await;
         }
-        if tcp_open(&self.host, self.port).await {
+        if tcp_open(&self.host, self.port()).await {
             anyhow::bail!("{base} is in use by something that is not llama-server");
         }
         eprintln!("llama-server -hf {}", choice.hf);
@@ -277,7 +301,10 @@ impl Server {
         if let Some(dir) = log.parent() {
             tokio::fs::create_dir_all(dir).await?;
         }
-        let offset = tokio::fs::metadata(&log).await.map(|m| m.len()).unwrap_or(0);
+        let offset = tokio::fs::metadata(&log)
+            .await
+            .map(|m| m.len())
+            .unwrap_or(0);
         let child = self.start_server(choice, &log).await?;
         let pid = child.id().context("llama-server pid")?;
         write_pid(pid)?;
@@ -299,7 +326,7 @@ impl Server {
         cmd.arg("--host")
             .arg(&self.host)
             .arg("--port")
-            .arg(self.port.to_string())
+            .arg(self.port().to_string())
             .arg("-hf")
             .arg(&choice.hf)
             .arg("-ngl")
@@ -317,6 +344,60 @@ impl Server {
             .spawn()
             .with_context(|| format!("spawning {}", server.display()))
     }
+
+    async fn ensure_video(&self) -> anyhow::Result<String> {
+        if !llamacpp::catalog::is_video(&self.model) {
+            anyhow::bail!("`{}` is not a video model", self.model);
+        }
+        let choice = llamacpp::catalog::resolve_video(self.offload())?;
+        let backend = match self.planner.backend.as_deref() {
+            Some(name) => name.to_string(),
+            None => Machine::detect().backend.label().to_string(),
+        };
+        let staged = self.sd_zip.clone();
+        let server = tokio::task::spawn_blocking(move || {
+            llamacpp::sd::ensure_server(&backend, staged.as_deref())
+        })
+        .await
+        .context("installing stable-diffusion.cpp")??;
+        let paths = tokio::task::spawn_blocking(move || llamacpp::sd::ensure_weights(&choice))
+            .await
+            .context("downloading MiniMax-H3")??;
+        let base = common::router_url(&self.host, self.port());
+        self.ensure_sd(&base, &server, &paths).await?;
+        Ok(base)
+    }
+
+    async fn ensure_sd(
+        &self,
+        base: &str,
+        server: &Path,
+        paths: &llamacpp::sd::VideoPaths,
+    ) -> anyhow::Result<()> {
+        if sd_up(base).await && sd_running() {
+            return Ok(());
+        }
+        if sd_running() {
+            eprintln!("waiting for sd-server on {base}");
+            return wait_sd(base, None, 0, None).await;
+        }
+        if tcp_open(&self.host, self.port()).await {
+            anyhow::bail!("{base} is in use");
+        }
+        eprintln!("sd-server --diffusion-model {}", paths.diffusion.display());
+        let log = common::sd_log_path();
+        if let Some(dir) = log.parent() {
+            tokio::fs::create_dir_all(dir).await?;
+        }
+        let offset = tokio::fs::metadata(&log)
+            .await
+            .map(|meta| meta.len())
+            .unwrap_or(0);
+        let child = start_sd(server, &self.host, self.port(), paths, self.offload(), &log)?;
+        let pid = child.id().context("sd-server pid")?;
+        write_pid_at(&common::sd_pid_path(), pid)?;
+        wait_sd(base, Some(&log), offset, Some(pid)).await
+    }
 }
 
 #[derive(Debug, Parser)]
@@ -327,6 +408,11 @@ struct Start {
 
 impl Start {
     async fn run(self) -> anyhow::Result<()> {
+        if llamacpp::catalog::is_video(&self.server.model) {
+            let base = self.server.ensure_video().await?;
+            eprintln!("sd-server on {base}");
+            return Ok(());
+        }
         let (base, _) = self.server.ensure().await?;
         eprintln!("llama-server on {base}");
         Ok(())
@@ -335,8 +421,9 @@ impl Start {
 
 #[derive(Debug, Parser)]
 struct Launch {
-    /// Coding agent to start. Only `pi` is supported.
-    agent: String,
+    /// Coding agent to start. Only `pi` is supported. Omitted for a video model,
+    /// which opens the stable-diffusion.cpp UI instead.
+    agent: Option<String>,
     #[clap(flatten)]
     server: Server,
     /// Do not write ~/.pi/agent/models.json or settings.json
@@ -349,8 +436,20 @@ struct Launch {
 
 impl Launch {
     async fn run(self) -> anyhow::Result<()> {
-        if self.agent != "pi" {
-            anyhow::bail!("only `pi` is supported (got `{}`)", self.agent);
+        if llamacpp::catalog::is_video(&self.server.model) {
+            if self.agent.is_some() {
+                anyhow::bail!(
+                    "`{}` is a video model; it does not start Pi",
+                    self.server.model
+                );
+            }
+            let base = self.server.ensure_video().await?;
+            eprintln!("sd-server on {base}");
+            return Ok(());
+        }
+        let agent = self.agent.as_deref().unwrap_or("pi");
+        if agent != "pi" {
+            anyhow::bail!("only `pi` is supported (got `{agent}`)");
         }
         let (base, choice) = self.server.ensure().await?;
         let pi = which_pi()?;
@@ -404,12 +503,159 @@ impl Launch {
     }
 }
 
-fn write_pid(pid: u32) -> anyhow::Result<()> {
-    let path = common::pid_path();
+fn start_sd(
+    server: &Path,
+    host: &str,
+    port: u16,
+    paths: &llamacpp::sd::VideoPaths,
+    offload: bool,
+    log: &Path,
+) -> anyhow::Result<Child> {
+    let log_file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(log)
+        .with_context(|| format!("opening {}", log.display()))?;
+    let mut cmd = Command::new(server);
+    cmd.arg("--listen-ip")
+        .arg(host)
+        .arg("--listen-port")
+        .arg(port.to_string())
+        .arg("--model-dir")
+        .arg(common::sd_models_dir())
+        .arg("--diffusion-model")
+        .arg(&paths.diffusion)
+        .arg("--vae")
+        .arg(&paths.vae)
+        .arg("--audio-vae")
+        .arg(&paths.audio_vae)
+        .arg("--llm")
+        .arg(&paths.llm)
+        .arg("--cfg-scale")
+        .arg("1.0");
+    if let Some(connector) = &paths.connector {
+        cmd.arg("--embeddings-connectors").arg(connector);
+    }
+    if let Some(vision) = &paths.vision {
+        cmd.arg("--llm_vision").arg(vision);
+    }
+    if !offload {
+        // A small card cannot hold the diffusion model. RAM is the fallback.
+        cmd.arg("--offload-to-cpu");
+    }
+    cmd.stdin(Stdio::null())
+        .stdout(log_file.try_clone()?)
+        .stderr(log_file)
+        .process_group(0)
+        .kill_on_drop(false)
+        .spawn()
+        .with_context(|| format!("spawning {}", server.display()))
+}
+
+fn write_pid_at(path: &Path, pid: u32) -> anyhow::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    std::fs::write(&path, format!("{pid}\n")).with_context(|| format!("writing {}", path.display()))
+    std::fs::write(path, format!("{pid}\n")).with_context(|| format!("writing {}", path.display()))
+}
+
+fn stop_owned() -> anyhow::Result<()> {
+    let llama = llama_server_running();
+    let sd = sd_running();
+    if !llama && !sd {
+        eprintln!("nothing is running");
+        return Ok(());
+    }
+    if sd {
+        stop_sd()?;
+    }
+    if llama {
+        stop_server()?;
+    }
+    Ok(())
+}
+
+fn stop_sd() -> anyhow::Result<()> {
+    let path = common::sd_pid_path();
+    let mut stopped = false;
+    if let Some(pid) = read_pid(&path) {
+        if our_sd(pid) {
+            kill_group(pid);
+            stopped = true;
+        }
+    }
+    for pid in our_sd_pids() {
+        kill_pid(pid);
+        stopped = true;
+    }
+    let _ = std::fs::remove_file(&path);
+    if stopped {
+        eprintln!("stopped sd-server");
+    }
+    Ok(())
+}
+
+fn our_sd(pid: u32) -> bool {
+    let server = common::sd_server_path();
+    let Ok(want) = std::fs::canonicalize(&server) else {
+        return false;
+    };
+    process_exe(pid).is_some_and(|exe| exe == want)
+}
+
+fn our_sd_pids() -> Vec<u32> {
+    let server = common::sd_server_path();
+    let Ok(want) = std::fs::canonicalize(&server) else {
+        return Vec::new();
+    };
+    let me = std::process::id();
+    all_pids()
+        .into_iter()
+        .filter(|&pid| pid != me && process_exe(pid).is_some_and(|exe| exe == want))
+        .collect()
+}
+
+fn sd_running() -> bool {
+    !our_sd_pids().is_empty()
+}
+
+async fn sd_up(base: &str) -> bool {
+    http(base, "GET", "/", None).await.is_ok()
+}
+
+async fn wait_sd(
+    base: &str,
+    log: Option<&Path>,
+    mut offset: u64,
+    pid: Option<u32>,
+) -> anyhow::Result<()> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30 * 60);
+    loop {
+        if let Some(pid) = pid {
+            if !pid_alive(pid) {
+                anyhow::bail!("sd-server exited");
+            }
+        } else if !sd_running() && !sd_up(base).await {
+            anyhow::bail!("sd-server on {base} exited");
+        }
+        if let Some(path) = log {
+            offset = tail(path, offset).await;
+        }
+        if sd_up(base).await {
+            if log.is_some() {
+                let _ = io::stderr().write_all(b"\n");
+            }
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            anyhow::bail!("sd-server on {base} did not become ready");
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
+fn write_pid(pid: u32) -> anyhow::Result<()> {
+    write_pid_at(&common::pid_path(), pid)
 }
 
 fn read_pid(path: &Path) -> Option<u32> {
@@ -521,7 +767,11 @@ fn process_exe(pid: u32) -> Option<PathBuf> {
     {
         let mut buf = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
         let n = unsafe {
-            libc::proc_pidpath(pid as i32, buf.as_mut_ptr() as *mut libc::c_void, buf.len() as u32)
+            libc::proc_pidpath(
+                pid as i32,
+                buf.as_mut_ptr() as *mut libc::c_void,
+                buf.len() as u32,
+            )
         };
         if n <= 0 {
             return None;
@@ -548,7 +798,8 @@ fn all_pids() -> Vec<u32> {
     }
     #[cfg(target_os = "macos")]
     {
-        let needed = unsafe { libc::proc_listpids(libc::PROC_ALL_PIDS, 0, std::ptr::null_mut(), 0) };
+        let needed =
+            unsafe { libc::proc_listpids(libc::PROC_ALL_PIDS, 0, std::ptr::null_mut(), 0) };
         if needed <= 0 {
             return Vec::new();
         }
@@ -847,10 +1098,13 @@ async fn http(
     request.push_str("\r\n");
     request.push_str(&payload);
 
-    let mut stream = tokio::time::timeout(Duration::from_secs(2), TcpStream::connect((host.as_str(), port)))
-        .await
-        .with_context(|| format!("connecting to {base}"))?
-        .with_context(|| format!("connecting to {base}"))?;
+    let mut stream = tokio::time::timeout(
+        Duration::from_secs(2),
+        TcpStream::connect((host.as_str(), port)),
+    )
+    .await
+    .with_context(|| format!("connecting to {base}"))?
+    .with_context(|| format!("connecting to {base}"))?;
     stream.write_all(request.as_bytes()).await?;
     let mut buf = Vec::new();
     tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut buf))

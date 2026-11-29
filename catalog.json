@@ -62,5 +62,122 @@
       { "hf": "Q8_0", "gib": 28 },
       { "hf": "NVFP4", "gib": 18 }
     ]
+  },
+  "sd": {
+    "repo": "https://github.com/leejet/stable-diffusion.cpp",
+    "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/{tag}/{name}",
+    "releases": {
+      "current": {
+        "tag": "master-1154-3d0df00",
+        "glibc": "2.43",
+        "assets": {
+          "cpu": {
+            "name": "sd-master-3d0df00-bin-Linux-Ubuntu-26.04-x86_64.zip",
+            "sha256": "a8b008b051b4046b24c787826b1d40952a359c58499b25309abde6b9521a4037"
+          },
+          "rocm": {
+            "name": "sd-master-3d0df00-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
+            "sha256": "7648f82e3007c260bbe240705911e80d979c60e1ec8f2b637abb49e4efaa365c"
+          },
+          "vulkan": {
+            "name": "sd-master-3d0df00-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip",
+            "sha256": "68216cd228df8035453d09f2b14c0fbe986b2051fe8ea55b23f1138c3feaf38d"
+          },
+          "macos-arm64": {
+            "name": "sd-master-3d0df00-bin-Darwin-macOS-26.7.2-arm64.zip",
+            "sha256": "243e03001eafb206a47a9e121117a252d530aba9c0f31f5f48e55fdfdcedfd77"
+          }
+        }
+      },
+      "glibc-2.38": {
+        "tag": "master-1043-3be2378",
+        "glibc": "2.38",
+        "assets": {
+          "cpu": {
+            "name": "sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64.zip",
+            "sha256": "01e1c773c1bc2a6276952f6dbd13294e58b7255c659b4a770086934c4e8fad3a"
+          },
+          "rocm": {
+            "name": "sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
+            "sha256": "0058c3547163d455c478ab593653908bfaadaf2d48e4224ad9669e9509b1c67d"
+          },
+          "vulkan": {
+            "name": "sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
+            "sha256": "7608901016fb4a348bc5b75c46fc971085dadadf44e6f30daa97301844b1ce2e"
+          },
+          "macos-arm64": {
+            "name": "sd-master-3be2378-bin-Darwin-macOS-26.6.2-arm64.zip",
+            "sha256": "ec40c7b84d86333ea89a9a52745fce25c3081122f6207a4370f35b504df99252"
+          }
+        }
+      }
+    }
+  },
+  "minimax-h3": {
+    "repo": "leejet/MiniMax-H3-GGUF",
+    "diffusion": [
+      {
+        "name": "minimax_h3_fl2va-Q4_K_M.gguf",
+        "gib": 80,
+        "size": 18779848448,
+        "sha256": "a25ee3184dd56e7fc5c8db1508d2e48a7e3c92919b516935c6059e4228e16107"
+      },
+      {
+        "name": "minimax_h3_fl2va_pruned-Q4_K_M.gguf",
+        "gib": 24,
+        "size": 11420663904,
+        "sha256": "dd948e08ad0ba3c71bd42f368e283dd82e790f5122a63b276e22a3e0283d0c10"
+      }
+    ],
+    "llm": [
+      {
+        "repo": "leejet/MiniMax-H3-GGUF",
+        "name": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+        "gib": 80,
+        "size": 18218065024,
+        "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
+      },
+      {
+        "repo": "leejet/MiniMax-H3-GGUF",
+        "name": "qwen3vl_32b_minimax_h3-Q2_K_M.gguf",
+        "gib": 48,
+        "size": 13102161024,
+        "sha256": "a8ccadccd57ef34c838ffb8a7da8368bb554721b2760274a1d3b0df63960b997"
+      },
+      {
+        "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+        "name": "Qwen3VL-4B-Instruct-Q8_0.gguf",
+        "gib": 16,
+        "size": 4280406144,
+        "sha256": "054721f478bc5fa6beffb7f38eae575d45298f88cbb8d2f83ef675a727863eb1",
+        "connector": "mmh3-4b-ClipProj-v3.1.safetensors"
+      }
+    ],
+    "connector": {
+      "repo": "NicoLab28/ClipProj-MiniMax-H3",
+      "name": "mmh3-4b-ClipProj-v3.1.safetensors",
+      "size": 26256128,
+      "sha256": "0184e5c8d666a131962506d21949c2d8a8c6f33445b7b5e347e9a7e0a5baa819"
+    },
+    "vision": {
+      "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+      "name": "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
+      "size": 453974304,
+      "sha256": "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d"
+    },
+    "vae": {
+      "repo": "Comfy-Org/MiniMax-H3",
+      "name": "vae/minimax_h3_video_vae_fp16.safetensors",
+      "file": "minimax_h3_video_vae_fp16.safetensors",
+      "size": 5207808496,
+      "sha256": "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"
+    },
+    "audio_vae": {
+      "repo": "Comfy-Org/MiniMax-H3",
+      "name": "vae/minimax_h3_audio_vae_fp32.safetensors",
+      "file": "minimax_h3_audio_vae_fp32.safetensors",
+      "size": 605254808,
+      "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"
+    }
   }
 }

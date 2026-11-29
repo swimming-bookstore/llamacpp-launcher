@@ -5,3 +5,4 @@ pub mod common;
 pub mod gpu;
 pub mod install;
 pub mod planner;
+pub mod sd;

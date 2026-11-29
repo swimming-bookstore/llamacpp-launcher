@@ -25,11 +25,20 @@ pub async fn apply(app: &App, planner: Router) -> anyhow::Result<ExitCode> {
 /// Ensure the router, Pi, and launcher are installed. A launch calls this when
 /// the binaries are missing; it is the same plan `llamacpp-launcher install` runs.
 pub async fn ensure(app: &App, planner: Router) -> anyhow::Result<()> {
-    if crate::common::llama_server_path().is_file()
+    let llama_current = crate::common::llama_is_current();
+    if llama_current
+        && crate::common::llama_server_path().is_file()
         && crate::common::pi_installed()
         && crate::common::launcher_path().is_file()
     {
         return Ok(());
+    }
+    if crate::common::llama_server_path().is_file() && !llama_current {
+        let have = crate::common::installed_llama_build()
+            .map(|build| format!("b{build}"))
+            .unwrap_or_else(|| "an older build".into());
+        let need = crate::catalog::pins()?.llama.tag;
+        eprintln!("replacing llama.cpp {have} with {need}");
     }
     let mut plan = installer::cli::plan_with(app, planner).await?;
     execute(&mut plan, app.version).await?;

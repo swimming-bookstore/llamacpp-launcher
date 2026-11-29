@@ -88,3 +88,59 @@ pub fn log_path() -> PathBuf {
 pub fn router_url(host: &str, port: u16) -> String {
     format!("http://{host}:{port}")
 }
+
+/// Build number from `llama-server --version` or `/props` `build_info`.
+/// `None` when the text does not say.
+pub fn parse_llama_build(text: &str) -> Option<u32> {
+    if let Some(rest) = text.split("build ").nth(1) {
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(build) = digits.parse::<u32>() {
+            if build > 0 {
+                return Some(build);
+            }
+        }
+    }
+    let token = text.split_whitespace().next().unwrap_or(text.trim());
+    let head = token.split('-').next().unwrap_or(token);
+    let digits = head.strip_prefix('b')?;
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().filter(|build| *build > 0)
+}
+
+/// Build of the llama-server this launcher installed, if it runs.
+pub fn installed_llama_build() -> Option<u32> {
+    let path = llama_server_path();
+    if !path.is_file() {
+        return None;
+    }
+    let output = std::process::Command::new(&path)
+        .arg("--version")
+        .output()
+        .ok()?;
+    let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
+    text.push_str(&String::from_utf8_lossy(&output.stderr));
+    parse_llama_build(&text)
+}
+
+/// True when the installed binary is at least the catalog pin.
+pub fn llama_is_current() -> bool {
+    match (installed_llama_build(), crate::catalog::required_llama_build()) {
+        (Some(have), Ok(need)) => have >= need,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_text_and_props_both_yield_a_build() {
+        let version = "version: 1.1.0-dev (build 12843, commit 918fe468d)\nbuilt with GNU 11.4.0\n";
+        assert_eq!(parse_llama_build(version), Some(12843));
+        assert_eq!(parse_llama_build("b12843-918fe468d"), Some(12843));
+        assert_eq!(parse_llama_build("version: 1.1.0-dev"), None);
+    }
+}

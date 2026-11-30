@@ -179,5 +179,73 @@
       "size": 605254808,
       "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"
     }
+  },
+  "minimax-h3-image": {
+    "repo": "unsloth/MiniMax-H3-Image-GGUF",
+    "sd_build": 1088,
+    "sample": {
+      "steps": 6,
+      "method": "euler",
+      "sigmas": "minimax-h3-image",
+      "width": 1024,
+      "height": 1024
+    },
+    "diffusion": [
+      {
+        "name": "minimax_h3_image_pruned-Q8_0.gguf",
+        "gib": 80,
+        "size": 22026760928,
+        "sha256": "ff5ed88d968e9fc3c3352101592ba83f963879ae3118ce9ab9eb7946aad70255"
+      },
+      {
+        "name": "minimax_h3_image_pruned-Q4_K_M.gguf",
+        "gib": 24,
+        "size": 12721119968,
+        "sha256": "ef784687ff25a974191d00f941388060ef971286fbd2e98b2769fa78c8d599a8"
+      }
+    ],
+    "llm": [
+      {
+        "repo": "leejet/MiniMax-H3-GGUF",
+        "name": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+        "gib": 80,
+        "size": 18218065024,
+        "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
+      },
+      {
+        "repo": "leejet/MiniMax-H3-GGUF",
+        "name": "qwen3vl_32b_minimax_h3-Q2_K_M.gguf",
+        "gib": 48,
+        "size": 13102161024,
+        "sha256": "a8ccadccd57ef34c838ffb8a7da8368bb554721b2760274a1d3b0df63960b997"
+      },
+      {
+        "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+        "name": "Qwen3VL-4B-Instruct-Q8_0.gguf",
+        "gib": 16,
+        "size": 4280406144,
+        "sha256": "054721f478bc5fa6beffb7f38eae575d45298f88cbb8d2f83ef675a727863eb1",
+        "connector": "mmh3-4b-ClipProj-v3.1.safetensors"
+      }
+    ],
+    "connector": {
+      "repo": "NicoLab28/ClipProj-MiniMax-H3",
+      "name": "mmh3-4b-ClipProj-v3.1.safetensors",
+      "size": 26256128,
+      "sha256": "0184e5c8d666a131962506d21949c2d8a8c6f33445b7b5e347e9a7e0a5baa819"
+    },
+    "vision": {
+      "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+      "name": "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
+      "size": 453974304,
+      "sha256": "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d"
+    },
+    "vae": {
+      "repo": "Comfy-Org/MiniMax-H3-Image",
+      "name": "vae/minimax_h3_image_vae_fp16.safetensors",
+      "file": "minimax_h3_image_vae_fp16.safetensors",
+      "size": 1168505312,
+      "sha256": "d80e9c2e5cfc9844869961ff5a58c9a9e52182df6bfb30b26018dd7f348721af"
+    }
   }
 }

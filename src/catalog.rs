@@ -2,10 +2,12 @@
 //! Flint is `ggml-org/Flint-GGUF`. Inkling is `ggml-org/Inkling-2-Mini-GGUF`.
 //! MiniMax-H3 is the video model for stable-diffusion.cpp: the diffusion GGUF
 //! from `leejet/MiniMax-H3-GGUF`, plus the video VAE, audio VAE, and a text
-//! encoder small enough for this machine.
-//! The quant is picked from RAM (plus VRAM when layers go to the GPU) and passed
-//! as `-hf repo:quant`. Inkling is `inkling2_loop`, so the llama.cpp pin has to
-//! be a build that knows that architecture.
+//! encoder small enough for this machine. MiniMax-H3-Image reuses that text
+//! encoder, with its own diffusion GGUF and image VAE. No audio VAE.
+//! A chat quant is picked from RAM (plus VRAM when layers go to the GPU) and
+//! passed as `-hf repo:quant`. Inkling is `inkling2_loop`, so the llama.cpp pin
+//! has to be a build that knows that architecture. Diffusion files are picked
+//! the same way.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,7 +28,9 @@ pub struct Pins {
     pub inkling: Model,
     pub sd: SdPins,
     #[serde(rename = "minimax-h3")]
-    pub minimax_h3: MiniMaxH3,
+    pub minimax_h3: DiffusionModel,
+    #[serde(rename = "minimax-h3-image")]
+    pub minimax_h3_image: DiffusionModel,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -172,7 +176,8 @@ fn parse(text: &str) -> anyhow::Result<Pins> {
     }
     require_model("inkling", &pins.inkling)?;
     require_sd(&pins.sd)?;
-    require_minimax(&pins.minimax_h3)?;
+    require_diffusion("minimax-h3", &pins.minimax_h3, false)?;
+    require_diffusion("minimax-h3-image", &pins.minimax_h3_image, true)?;
     parse_tag_build(&pins.llama.tag)?;
     Ok(pins)
 }
@@ -255,29 +260,57 @@ impl Weight {
     }
 }
 
-/// MiniMax-H3, the video model. Diffusion and the text encoder have a few
-/// sizes; the VAEs do not.
+/// Sampling defaults passed to `sd-server`. Empty fields are left to the server.
+/// MiniMax-H3-Image is distilled to six Euler steps; the video model is not.
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Deserialize)]
+pub struct Sample {
+    #[serde(default)]
+    pub steps: Option<u32>,
+    #[serde(default)]
+    pub method: String,
+    #[serde(default)]
+    pub sigmas: String,
+    #[serde(default)]
+    pub width: Option<u32>,
+    #[serde(default)]
+    pub height: Option<u32>,
+}
+
+/// A stable-diffusion.cpp model. Diffusion and the text encoder have a few
+/// sizes; the VAEs do not. Video sets `audio_vae`. Image does not.
 #[derive(Debug, Clone, serde::Deserialize)]
-pub struct MiniMaxH3 {
+pub struct DiffusionModel {
     pub repo: String,
     pub diffusion: Vec<Weight>,
     pub llm: Vec<Weight>,
     pub connector: Weight,
     pub vision: Weight,
     pub vae: Weight,
-    pub audio_vae: Weight,
+    #[serde(default)]
+    pub audio_vae: Option<Weight>,
+    /// Newest stable-diffusion.cpp this model can do without. `0` means the
+    /// oldest pinned build is enough. MiniMax-H3-Image landed in master-1088.
+    #[serde(default)]
+    pub sd_build: u32,
+    #[serde(default)]
+    pub sample: Sample,
 }
 
 /// What `sd-server` should load for this machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VideoChoice {
+pub struct DiffusionChoice {
+    pub id: String,
+    pub label: String,
+    pub repo: String,
     pub diffusion: Weight,
     pub llm: Weight,
     /// Set when the text encoder is not the 32B MiniMax-H3 encoder.
     pub connector: Option<Weight>,
     pub vision: Option<Weight>,
     pub vae: Weight,
-    pub audio_vae: Weight,
+    pub audio_vae: Option<Weight>,
+    pub sample: Sample,
+    pub sd_build: u32,
 }
 
 fn require_sd(sd: &SdPins) -> anyhow::Result<()> {
@@ -318,22 +351,45 @@ fn parse_glibc_pin(text: &str) -> anyhow::Result<(u32, u32)> {
     crate::common::parse_glibc(text).with_context(|| format!("`{text}` is not major.minor"))
 }
 
-fn require_minimax(model: &MiniMaxH3) -> anyhow::Result<()> {
+fn require_diffusion(field: &str, model: &DiffusionModel, image: bool) -> anyhow::Result<()> {
     if model.repo.is_empty() || model.diffusion.is_empty() || model.llm.is_empty() {
-        anyhow::bail!("catalog.json minimax-h3 is missing");
+        anyhow::bail!("catalog.json {field} is missing");
     }
-    for (field, weight) in [
+    for (name, weight) in [
         ("connector", &model.connector),
         ("vision", &model.vision),
         ("vae", &model.vae),
-        ("audio_vae", &model.audio_vae),
     ] {
-        require_weight(&format!("minimax-h3.{field}"), weight)?;
+        require_weight(&format!("{field}.{name}"), weight)?;
+    }
+    if image {
+        if model.audio_vae.is_some() {
+            anyhow::bail!("catalog.json {field} does not use an audio VAE");
+        }
+        if model.sd_build == 0 {
+            anyhow::bail!("catalog.json {field}.sd_build is missing");
+        }
+        if model.sample.steps.is_none()
+            || model.sample.method.is_empty()
+            || model.sample.sigmas.is_empty()
+            || model.sample.width.is_none()
+            || model.sample.height.is_none()
+        {
+            anyhow::bail!(
+                "catalog.json {field}.sample needs steps, method, sigmas, width, and height"
+            );
+        }
+    } else {
+        let audio = model
+            .audio_vae
+            .as_ref()
+            .with_context(|| format!("catalog.json {field}.audio_vae is missing"))?;
+        require_weight(&format!("{field}.audio_vae"), audio)?;
     }
     for weight in model.diffusion.iter().chain(model.llm.iter()) {
-        require_weight("minimax-h3", weight)?;
+        require_weight(field, weight)?;
         if weight.gib == 0 {
-            anyhow::bail!("catalog.json minimax-h3 quant `{}` needs gib", weight.name);
+            anyhow::bail!("catalog.json {field} quant `{}` needs gib", weight.name);
         }
     }
     Ok(())
@@ -402,20 +458,28 @@ fn sd_release(pins: &Pins) -> anyhow::Result<&SdRelease> {
         })
 }
 
-/// MiniMax-H3 files for this machine. The largest diffusion and text encoder
-/// that fit are kept; below every mark, the smallest of each.
-pub fn resolve_video(offload: bool) -> anyhow::Result<VideoChoice> {
-    resolve_video_for(Machine::detect(), offload)
+/// Diffusion files for `name` on this machine. The largest diffusion and text
+/// encoder that fit are kept; below every mark, the smallest of each.
+pub fn resolve_diffusion(name: &str, offload: bool) -> anyhow::Result<DiffusionChoice> {
+    resolve_diffusion_for(name, Machine::detect(), offload)
 }
 
-fn resolve_video_for(machine: Machine, offload: bool) -> anyhow::Result<VideoChoice> {
-    let model = pins()?.minimax_h3;
+fn resolve_diffusion_for(
+    name: &str,
+    machine: Machine,
+    offload: bool,
+) -> anyhow::Result<DiffusionChoice> {
+    let pins = pins()?;
+    let key = canonical_model(name)
+        .filter(|key| is_diffusion(key))
+        .with_context(|| format!("`{name}` is not a diffusion model"))?;
+    let model = diffusion_model(&pins, key)?;
     let gib = video_gib(machine, offload);
     let diffusion = pick_weight(&model.diffusion, gib)
-        .context("catalog.json minimax-h3.diffusion is empty")?
+        .with_context(|| format!("catalog.json {key}.diffusion is empty"))?
         .clone();
     let llm = pick_weight(&model.llm, gib)
-        .context("catalog.json minimax-h3.llm is empty")?
+        .with_context(|| format!("catalog.json {key}.llm is empty"))?
         .clone();
     let connector = if llm.connector.is_empty() {
         None
@@ -424,14 +488,35 @@ fn resolve_video_for(machine: Machine, offload: bool) -> anyhow::Result<VideoCho
     };
     // The 32B encoder ships its own vision tower. The 4B one does not.
     let vision = connector.is_some().then(|| model.vision.clone());
-    Ok(VideoChoice {
+    Ok(DiffusionChoice {
+        id: key.to_string(),
+        label: diffusion_label(key).to_string(),
+        repo: model.repo.clone(),
         diffusion,
         llm,
         connector,
         vision,
-        vae: model.vae,
-        audio_vae: model.audio_vae,
+        vae: model.vae.clone(),
+        audio_vae: model.audio_vae.clone(),
+        sample: model.sample.clone(),
+        sd_build: model.sd_build,
     })
+}
+
+fn diffusion_model<'a>(pins: &'a Pins, key: &str) -> anyhow::Result<&'a DiffusionModel> {
+    match key {
+        "minimax-h3" => Ok(&pins.minimax_h3),
+        "minimax-h3-image" => Ok(&pins.minimax_h3_image),
+        other => anyhow::bail!("no catalog entry for `{other}`"),
+    }
+}
+
+pub fn diffusion_label(id: &str) -> &'static str {
+    match id {
+        "minimax-h3" => "MiniMax-H3",
+        "minimax-h3-image" => "MiniMax-H3-Image",
+        _ => "model",
+    }
 }
 
 fn video_gib(machine: Machine, offload: bool) -> u64 {
@@ -452,13 +537,12 @@ fn pick_weight(weights: &[Weight], gib: u64) -> Option<&Weight> {
 }
 
 /// Every file `choice` needs, in download order.
-pub fn video_files(choice: &VideoChoice) -> Vec<&Weight> {
-    let mut files = vec![
-        &choice.diffusion,
-        &choice.vae,
-        &choice.audio_vae,
-        &choice.llm,
-    ];
+pub fn diffusion_files(choice: &DiffusionChoice) -> Vec<&Weight> {
+    let mut files = vec![&choice.diffusion, &choice.vae];
+    if let Some(audio) = &choice.audio_vae {
+        files.push(audio);
+    }
+    files.push(&choice.llm);
     if let Some(connector) = &choice.connector {
         files.push(connector);
     }
@@ -466,6 +550,47 @@ pub fn video_files(choice: &VideoChoice) -> Vec<&Weight> {
         files.push(vision);
     }
     files
+}
+
+/// Build number in a stable-diffusion.cpp tag (`master-1154-3d0df00`).
+pub fn parse_sd_build(tag: &str) -> Option<u32> {
+    let rest = tag.strip_prefix("master-")?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() {
+        return None;
+    }
+    digits.parse().ok().filter(|build| *build > 0)
+}
+
+/// `need == 0` is the video pin: every build we ship can load it.
+pub fn sd_build_supports(tag: &str, need: u32) -> bool {
+    need == 0 || parse_sd_build(tag).is_some_and(|have| have >= need)
+}
+
+/// Refuse a diffusion model the pinned build for this host cannot load.
+/// MiniMax-H3-Image arrived in master-1088. The glibc 2.38 pin is older, and
+/// downloading its weights would leave a server that cannot start them.
+pub fn require_diffusion_sd(name: &str) -> anyhow::Result<()> {
+    let pins = pins()?;
+    let key = canonical_model(name)
+        .filter(|key| is_diffusion(key))
+        .with_context(|| format!("`{name}` is not a diffusion model"))?;
+    let model = diffusion_model(&pins, key)?;
+    if model.sd_build == 0 {
+        return Ok(());
+    }
+    let release = sd_release(&pins)?;
+    if sd_build_supports(&release.tag, model.sd_build) {
+        return Ok(());
+    }
+    let host = crate::common::glibc()
+        .map(|(major, minor)| format!("glibc {major}.{minor}"))
+        .unwrap_or_else(|| "this host".into());
+    anyhow::bail!(
+        "{key} needs stable-diffusion.cpp master-{} or newer; {host} gets {}, which does not load it",
+        model.sd_build,
+        release.tag
+    )
 }
 
 fn host_target() -> anyhow::Result<&'static str> {
@@ -516,8 +641,13 @@ pub fn resolve(name: &str, offload: bool) -> anyhow::Result<ModelChoice> {
 fn resolve_for(name: &str, machine: Machine, offload: bool) -> anyhow::Result<ModelChoice> {
     let pins = pins()?;
     let key = canonical_model(name).with_context(|| {
-        format!("only `flint`, `inkling`, and `minimax-h3` are supported (got `{name}`)")
+        format!(
+            "only `flint`, `inkling`, `minimax-h3`, and `minimax-h3-image` are supported (got `{name}`)"
+        )
     })?;
+    if is_diffusion(key) {
+        anyhow::bail!("`{name}` is served by stable-diffusion.cpp, not llama-server");
+    }
     let model = match key {
         "flint" => &pins.flint,
         "inkling" => &pins.inkling,
@@ -538,6 +668,9 @@ fn canonical_model(name: &str) -> Option<&'static str> {
         "flint" => Some("flint"),
         "inkling" | "inkling2" | "inkling-2" | "inkling-2-mini" => Some("inkling"),
         "minimax-h3" | "minimax" | "h3" | "minimax_h3" => Some("minimax-h3"),
+        "minimax-h3-image" | "minimax-image" | "h3-image" | "minimax_h3_image" => {
+            Some("minimax-h3-image")
+        }
         _ => None,
     }
 }
@@ -545,6 +678,19 @@ fn canonical_model(name: &str) -> Option<&'static str> {
 /// Video models are served by stable-diffusion.cpp, not llama-server.
 pub fn is_video(name: &str) -> bool {
     canonical_model(name) == Some("minimax-h3")
+}
+
+/// Image models are served by stable-diffusion.cpp, not llama-server.
+pub fn is_image(name: &str) -> bool {
+    canonical_model(name) == Some("minimax-h3-image")
+}
+
+/// Stable-diffusion.cpp models. Chat models stay on llama-server.
+pub fn is_diffusion(name: &str) -> bool {
+    matches!(
+        canonical_model(name),
+        Some("minimax-h3" | "minimax-h3-image")
+    )
 }
 
 /// True when `loaded` is the model `hf` (`repo:quant`) would start.
@@ -692,6 +838,11 @@ mod tests {
         assert!(is_video("minimax-h3"));
         assert!(is_video("MiniMax"));
         assert!(!is_video("inkling"));
+        assert!(!is_video("minimax-h3-image"));
+        assert!(is_image("H3-Image"));
+        assert!(is_diffusion("minimax-h3"));
+        assert!(is_diffusion("minimax-image"));
+        assert!(!is_diffusion("flint"));
     }
 
     #[test]
@@ -711,7 +862,7 @@ mod tests {
             vram: Some(48 * 1024 * 1024 * 1024),
             ram: Some(64 * 1024 * 1024 * 1024),
         };
-        let small = resolve_video_for(tight, false).unwrap();
+        let small = resolve_diffusion_for("minimax-h3", tight, false).unwrap();
         assert_eq!(
             small.diffusion.file_name(),
             "minimax_h3_fl2va_pruned-Q4_K_M.gguf"
@@ -719,14 +870,96 @@ mod tests {
         assert_eq!(small.llm.file_name(), "Qwen3VL-4B-Instruct-Q8_0.gguf");
         assert!(small.connector.is_some());
         assert!(small.vision.is_some());
-        assert_eq!(video_files(&small).len(), 6);
-        let mid = resolve_video_for(mid, true).unwrap();
+        assert!(small.audio_vae.is_some());
+        assert!(small.sample.steps.is_none());
+        assert_eq!(diffusion_files(&small).len(), 6);
+        let mid = resolve_diffusion_for("minimax", mid, true).unwrap();
         assert_eq!(mid.llm.file_name(), "qwen3vl_32b_minimax_h3-Q2_K_M.gguf");
         assert!(mid.connector.is_none());
-        let big = resolve_video_for(large, true).unwrap();
+        let big = resolve_diffusion_for("h3", large, true).unwrap();
         assert_eq!(big.diffusion.file_name(), "minimax_h3_fl2va-Q4_K_M.gguf");
         assert_eq!(big.llm.file_name(), "qwen3vl_32b_minimax_h3-Q4_K_M.gguf");
         assert!(big.vae.url("").contains("Comfy-Org/MiniMax-H3"));
+        assert!(!big.vae.url("").contains("MiniMax-H3-Image"));
+    }
+
+    #[test]
+    fn minimax_h3_image_shrinks_with_memory_and_skips_audio() {
+        let tight = Machine {
+            backend: Backend::Cpu,
+            vram: None,
+            ram: Some(24 * 1024 * 1024 * 1024),
+        };
+        let mid = Machine {
+            backend: Backend::Vulkan,
+            vram: Some(16 * 1024 * 1024 * 1024),
+            ram: Some(48 * 1024 * 1024 * 1024),
+        };
+        let large = Machine {
+            backend: Backend::Rocm,
+            vram: Some(48 * 1024 * 1024 * 1024),
+            ram: Some(64 * 1024 * 1024 * 1024),
+        };
+        let small = resolve_diffusion_for("minimax-h3-image", tight, false).unwrap();
+        assert_eq!(small.id, "minimax-h3-image");
+        assert_eq!(small.repo, "unsloth/MiniMax-H3-Image-GGUF");
+        assert_eq!(
+            small.diffusion.file_name(),
+            "minimax_h3_image_pruned-Q4_K_M.gguf"
+        );
+        assert!(small
+            .diffusion
+            .url(&small.repo)
+            .contains("unsloth/MiniMax-H3-Image-GGUF"));
+        assert_eq!(small.llm.file_name(), "Qwen3VL-4B-Instruct-Q8_0.gguf");
+        assert!(small.connector.is_some());
+        assert!(small.vision.is_some());
+        assert!(small.audio_vae.is_none());
+        assert_eq!(small.sample.steps, Some(6));
+        assert_eq!(small.sample.method, "euler");
+        assert_eq!(small.sample.sigmas, "minimax-h3-image");
+        assert_eq!(small.sample.width, Some(1024));
+        assert_eq!(small.sample.height, Some(1024));
+        assert_eq!(small.sd_build, 1088);
+        assert_eq!(diffusion_files(&small).len(), 5);
+        assert!(small
+            .vae
+            .url("")
+            .contains("Comfy-Org/MiniMax-H3-Image/resolve/main/vae/"));
+        let mid = resolve_diffusion_for("h3-image", mid, true).unwrap();
+        assert_eq!(mid.llm.file_name(), "qwen3vl_32b_minimax_h3-Q2_K_M.gguf");
+        assert!(mid.connector.is_none());
+        assert_eq!(
+            mid.diffusion.file_name(),
+            "minimax_h3_image_pruned-Q4_K_M.gguf"
+        );
+        let big = resolve_diffusion_for("minimax_h3_image", large, true).unwrap();
+        assert_eq!(
+            big.diffusion.file_name(),
+            "minimax_h3_image_pruned-Q8_0.gguf"
+        );
+        assert_eq!(big.llm.file_name(), "qwen3vl_32b_minimax_h3-Q4_K_M.gguf");
+        assert_eq!(diffusion_files(&big).len(), 3);
+    }
+
+    #[test]
+    fn image_needs_a_newer_sd_than_the_glibc_fallback() {
+        let pins = parse(BUNDLED).unwrap();
+        assert_eq!(pins.minimax_h3.sd_build, 0);
+        assert_eq!(pins.minimax_h3_image.sd_build, 1088);
+        assert!(pins.minimax_h3.audio_vae.is_some());
+        assert!(pins.minimax_h3_image.audio_vae.is_none());
+        assert!(sd_build_supports(
+            &pins.sd.releases.get("current").unwrap().tag,
+            1088
+        ));
+        assert!(!sd_build_supports(
+            &pins.sd.releases.get("glibc-2.38").unwrap().tag,
+            1088
+        ));
+        assert!(sd_build_supports("master-1043-3be2378", 0));
+        assert_eq!(parse_sd_build("master-1088-32d516c"), Some(1088));
+        assert_eq!(parse_sd_build("b12843"), None);
     }
 
     #[test]

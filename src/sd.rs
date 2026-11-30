@@ -1,11 +1,12 @@
-//! stable-diffusion.cpp for MiniMax-H3.
+//! stable-diffusion.cpp for MiniMax-H3 and MiniMax-H3-Image.
 //!
 //! The release is a zip of `sd-server` and the libraries it loads from
 //! `$ORIGIN`, so the tree stays together under `~/.llamacpp-launcher/sd`.
 //! The ROCm zip was linked against AMD's wheel runtime and does not contain
 //! `libhipblas.so.3`; that runtime is fetched beside it. Linux CPU and Vulkan
 //! builds from the newest pin need glibc 2.43; an older host gets the last
-//! Ubuntu 24.04 pin instead of a binary that will not start.
+//! Ubuntu 24.04 pin instead of a binary that will not start. That older pin
+//! loads MiniMax-H3 and does not load MiniMax-H3-Image.
 //! Weights are separate files. `sd-server` has no `-hf`, so each one is fetched
 //! here, with a progress line, and checked against the pin before the server
 //! is started.
@@ -16,7 +17,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 
-use crate::catalog::{self, VideoChoice, Weight};
+use crate::catalog::{self, DiffusionChoice, Weight};
 use crate::common;
 
 /// Fetch and unpack `sd-server` when it is missing or older than the pin this
@@ -152,16 +153,16 @@ fn hoist(from: &Path, dest: &Path) -> anyhow::Result<()> {
 }
 
 /// Download every weight `choice` names that is not already the pinned file.
-pub fn ensure_weights(choice: &VideoChoice) -> anyhow::Result<VideoPaths> {
+pub fn ensure_weights(choice: &DiffusionChoice) -> anyhow::Result<SdPaths> {
     let dir = common::sd_models_dir();
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
-    for weight in catalog::video_files(choice) {
-        fetch_weight(&dir, weight)?;
+    for weight in catalog::diffusion_files(choice) {
+        fetch_weight(&dir, weight, &choice.repo)?;
     }
-    Ok(VideoPaths::from_choice(&dir, choice))
+    Ok(SdPaths::from_choice(&dir, choice))
 }
 
-fn fetch_weight(dir: &Path, weight: &Weight) -> anyhow::Result<PathBuf> {
+fn fetch_weight(dir: &Path, weight: &Weight, repo: &str) -> anyhow::Result<PathBuf> {
     let path = dir.join(weight.file_name());
     if stamped(&path, weight) {
         return Ok(path);
@@ -169,7 +170,7 @@ fn fetch_weight(dir: &Path, weight: &Weight) -> anyhow::Result<PathBuf> {
     if path.is_file() && file_len(&path) > weight.size {
         let _ = std::fs::remove_file(&path);
     }
-    let url = weight.url(&catalog::pins()?.minimax_h3.repo);
+    let url = weight.url(repo);
     eprintln!("{} ({})", weight.file_name(), size_label(weight.size));
     let mut last_err = None;
     for attempt in 1..=4 {
@@ -224,19 +225,19 @@ fn stamped(path: &Path, weight: &Weight) -> bool {
         .is_some_and(|text| text.trim().eq_ignore_ascii_case(&weight.sha256))
 }
 
-/// Paths `sd-server` is started with. Relative to the models directory so the
-/// log stays short.
-pub struct VideoPaths {
+/// Paths `sd-server` is started with. Absolute, so a flat models directory
+/// still loads. The audio VAE is only set for a video model.
+pub struct SdPaths {
     pub diffusion: PathBuf,
     pub llm: PathBuf,
     pub connector: Option<PathBuf>,
     pub vision: Option<PathBuf>,
     pub vae: PathBuf,
-    pub audio_vae: PathBuf,
+    pub audio_vae: Option<PathBuf>,
 }
 
-impl VideoPaths {
-    fn from_choice(dir: &Path, choice: &VideoChoice) -> Self {
+impl SdPaths {
+    fn from_choice(dir: &Path, choice: &DiffusionChoice) -> Self {
         let file = |weight: &Weight| dir.join(weight.file_name());
         Self {
             diffusion: file(&choice.diffusion),
@@ -244,7 +245,7 @@ impl VideoPaths {
             connector: choice.connector.as_ref().map(file),
             vision: choice.vision.as_ref().map(file),
             vae: file(&choice.vae),
-            audio_vae: file(&choice.audio_vae),
+            audio_vae: choice.audio_vae.as_ref().map(file),
         }
     }
 }
@@ -460,8 +461,9 @@ mod tests {
         let dir = std::env::temp_dir().join("llamacpp-clipproj-test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let weight = catalog::pins().unwrap().minimax_h3.connector;
-        let path = fetch_weight(&dir, &weight).unwrap();
+        let model = catalog::pins().unwrap().minimax_h3;
+        let weight = model.connector.clone();
+        let path = fetch_weight(&dir, &weight, &model.repo).unwrap();
         assert!(stamped(&path, &weight));
         let _ = std::fs::remove_dir_all(&dir);
     }

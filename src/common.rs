@@ -105,6 +105,10 @@ pub fn sd_log_path() -> PathBuf {
     dir().join("sd-server.log")
 }
 
+pub fn sd_model_path() -> PathBuf {
+    dir().join("sd-server.model")
+}
+
 /// `sd-server`'s own default. Not 9931, which llama-server uses.
 pub const SD_PORT: u16 = 1234;
 

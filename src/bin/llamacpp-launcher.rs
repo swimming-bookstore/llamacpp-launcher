@@ -1,6 +1,7 @@
 //! `llamacpp-launcher launch pi --model flint`
 //! `llamacpp-launcher launch pi --model inkling`
 //! `llamacpp-launcher launch --model minimax-h3`
+//! `llamacpp-launcher launch --model minimax-h3-image`
 //!
 //! Installs llama.cpp under `~/.llamacpp-launcher/llama` and Pi into
 //! `~/.local/bin` if they are missing, starts the router, and execs Pi.
@@ -99,7 +100,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum CommandKind {
-    /// Load a model and start Pi. A video model starts stable-diffusion.cpp instead.
+    /// Load a model and start Pi. A diffusion model starts stable-diffusion.cpp instead.
     Launch(Launch),
     /// Start the server for `--model` without Pi
     Start(Start),
@@ -162,12 +163,13 @@ impl CommandExecute for Uninstall {
 
 #[derive(Debug, Parser)]
 struct Server {
-    /// Model to load: `flint`, `inkling`, or `minimax-h3`. The quant is picked from RAM.
+    /// Model to load: `flint`, `inkling`, `minimax-h3`, or `minimax-h3-image`.
+    /// The quant is picked from RAM.
     #[clap(long)]
     model: String,
     #[clap(long, default_value = DEFAULT_HOST)]
     host: String,
-    /// Listen port. A video model defaults to 1234; a chat model defaults to 9931.
+    /// Listen port. A diffusion model defaults to 1234; a chat model defaults to 9931.
     #[clap(long)]
     port: Option<u16>,
     /// Context length passed to the router when loading
@@ -200,7 +202,7 @@ impl Server {
 
     fn port(&self) -> u16 {
         self.port
-            .unwrap_or(if llamacpp::catalog::is_video(&self.model) {
+            .unwrap_or(if llamacpp::catalog::is_diffusion(&self.model) {
                 SD_PORT
             } else {
                 DEFAULT_PORT
@@ -212,9 +214,10 @@ impl Server {
     }
 
     async fn ensure(&self) -> anyhow::Result<(String, llamacpp::catalog::ModelChoice)> {
-        if llamacpp::catalog::is_video(&self.model) {
+        if llamacpp::catalog::is_diffusion(&self.model) {
+            let kind = diffusion_kind(&self.model);
             anyhow::bail!(
-                "`{}` is a video model; it is not served by llama-server",
+                "`{}` is a {kind} model; it is not served by llama-server",
                 self.model
             );
         }
@@ -345,11 +348,15 @@ impl Server {
             .with_context(|| format!("spawning {}", server.display()))
     }
 
-    async fn ensure_video(&self) -> anyhow::Result<String> {
-        if !llamacpp::catalog::is_video(&self.model) {
-            anyhow::bail!("`{}` is not a video model", self.model);
+    async fn ensure_diffusion(&self) -> anyhow::Result<String> {
+        if !llamacpp::catalog::is_diffusion(&self.model) {
+            anyhow::bail!("`{}` is not served by stable-diffusion.cpp", self.model);
         }
-        let choice = llamacpp::catalog::resolve_video(self.offload())?;
+        llamacpp::catalog::require_diffusion_sd(&self.model)?;
+        let choice = llamacpp::catalog::resolve_diffusion(&self.model, self.offload())?;
+        let sample = choice.sample.clone();
+        let stamp = diffusion_stamp(&choice, self.offload());
+        let label = choice.label.clone();
         let backend = match self.planner.backend.as_deref() {
             Some(name) => name.to_string(),
             None => Machine::detect().backend.label().to_string(),
@@ -362,9 +369,10 @@ impl Server {
         .context("installing stable-diffusion.cpp")??;
         let paths = tokio::task::spawn_blocking(move || llamacpp::sd::ensure_weights(&choice))
             .await
-            .context("downloading MiniMax-H3")??;
+            .with_context(|| format!("downloading {label}"))??;
         let base = common::router_url(&self.host, self.port());
-        self.ensure_sd(&base, &server, &paths).await?;
+        self.ensure_sd(&base, &server, &paths, &sample, &stamp)
+            .await?;
         Ok(base)
     }
 
@@ -372,14 +380,33 @@ impl Server {
         &self,
         base: &str,
         server: &Path,
-        paths: &llamacpp::sd::VideoPaths,
+        paths: &llamacpp::sd::SdPaths,
+        sample: &llamacpp::catalog::Sample,
+        stamp: &str,
     ) -> anyhow::Result<()> {
-        if sd_up(base).await && sd_running() {
-            return Ok(());
-        }
+        let same = sd_stamp_matches(stamp);
         if sd_running() {
-            eprintln!("waiting for sd-server on {base}");
-            return wait_sd(base, None, 0, None).await;
+            if same {
+                if sd_up(base).await {
+                    return Ok(());
+                }
+                eprintln!("waiting for sd-server on {base}");
+                return wait_sd(base, None, 0, None).await;
+            }
+            eprintln!(
+                "stopping sd-server so it can load {}",
+                paths
+                    .diffusion
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("the diffusion model")
+            );
+            stop_sd()?;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            while tcp_open(&self.host, self.port()).await && tokio::time::Instant::now() < deadline
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
         }
         if tcp_open(&self.host, self.port()).await {
             anyhow::bail!("{base} is in use");
@@ -393,10 +420,20 @@ impl Server {
             .await
             .map(|meta| meta.len())
             .unwrap_or(0);
-        let child = start_sd(server, &self.host, self.port(), paths, self.offload(), &log)?;
+        let child = start_sd(
+            server,
+            &self.host,
+            self.port(),
+            paths,
+            sample,
+            self.offload(),
+            &log,
+        )?;
         let pid = child.id().context("sd-server pid")?;
         write_pid_at(&common::sd_pid_path(), pid)?;
-        wait_sd(base, Some(&log), offset, Some(pid)).await
+        wait_sd(base, Some(&log), offset, Some(pid)).await?;
+        write_stamp(stamp)?;
+        Ok(())
     }
 }
 
@@ -408,8 +445,8 @@ struct Start {
 
 impl Start {
     async fn run(self) -> anyhow::Result<()> {
-        if llamacpp::catalog::is_video(&self.server.model) {
-            let base = self.server.ensure_video().await?;
+        if llamacpp::catalog::is_diffusion(&self.server.model) {
+            let base = self.server.ensure_diffusion().await?;
             eprintln!("sd-server on {base}");
             return Ok(());
         }
@@ -421,7 +458,7 @@ impl Start {
 
 #[derive(Debug, Parser)]
 struct Launch {
-    /// Coding agent to start. Only `pi` is supported. Omitted for a video model,
+    /// Coding agent to start. Only `pi` is supported. Omitted for a diffusion model,
     /// which opens the stable-diffusion.cpp UI instead.
     agent: Option<String>,
     #[clap(flatten)]
@@ -436,14 +473,15 @@ struct Launch {
 
 impl Launch {
     async fn run(self) -> anyhow::Result<()> {
-        if llamacpp::catalog::is_video(&self.server.model) {
+        if llamacpp::catalog::is_diffusion(&self.server.model) {
             if self.agent.is_some() {
+                let kind = diffusion_kind(&self.server.model);
                 anyhow::bail!(
-                    "`{}` is a video model; it does not start Pi",
+                    "`{}` is a {kind} model; it does not start Pi",
                     self.server.model
                 );
             }
-            let base = self.server.ensure_video().await?;
+            let base = self.server.ensure_diffusion().await?;
             eprintln!("sd-server on {base}");
             return Ok(());
         }
@@ -507,7 +545,8 @@ fn start_sd(
     server: &Path,
     host: &str,
     port: u16,
-    paths: &llamacpp::sd::VideoPaths,
+    paths: &llamacpp::sd::SdPaths,
+    sample: &llamacpp::catalog::Sample,
     offload: bool,
     log: &Path,
 ) -> anyhow::Result<Child> {
@@ -527,12 +566,28 @@ fn start_sd(
         .arg(&paths.diffusion)
         .arg("--vae")
         .arg(&paths.vae)
-        .arg("--audio-vae")
-        .arg(&paths.audio_vae)
         .arg("--llm")
         .arg(&paths.llm)
         .arg("--cfg-scale")
         .arg("1.0");
+    if let Some(audio) = &paths.audio_vae {
+        cmd.arg("--audio-vae").arg(audio);
+    }
+    if let Some(steps) = sample.steps {
+        cmd.arg("--steps").arg(steps.to_string());
+    }
+    if !sample.method.is_empty() {
+        cmd.arg("--sampling-method").arg(&sample.method);
+    }
+    if !sample.sigmas.is_empty() {
+        cmd.arg("--sigmas").arg(&sample.sigmas);
+    }
+    if let Some(width) = sample.width {
+        cmd.arg("--width").arg(width.to_string());
+    }
+    if let Some(height) = sample.height {
+        cmd.arg("--height").arg(height.to_string());
+    }
     if let Some(connector) = &paths.connector {
         cmd.arg("--embeddings-connectors").arg(connector);
     }
@@ -560,6 +615,66 @@ fn start_sd(
         .kill_on_drop(false)
         .spawn()
         .with_context(|| format!("spawning {}", server.display()))
+}
+
+fn diffusion_kind(name: &str) -> &'static str {
+    if llamacpp::catalog::is_video(name) {
+        "video"
+    } else {
+        "image"
+    }
+}
+
+/// Identity of the sd-server this launcher last started. A later launch of
+/// another model, quant, or offload setting stops that process and starts again.
+fn diffusion_stamp(choice: &llamacpp::catalog::DiffusionChoice, offload: bool) -> String {
+    let mut lines = vec![
+        choice.id.clone(),
+        format!("offload={offload}"),
+        choice.diffusion.file_name().to_string(),
+        choice.vae.file_name().to_string(),
+        choice.llm.file_name().to_string(),
+    ];
+    if let Some(weight) = &choice.audio_vae {
+        lines.push(weight.file_name().to_string());
+    }
+    if let Some(weight) = &choice.connector {
+        lines.push(weight.file_name().to_string());
+    }
+    if let Some(vision) = &choice.vision {
+        lines.push(vision.file_name().to_string());
+    }
+    if let Some(steps) = choice.sample.steps {
+        lines.push(format!("steps={steps}"));
+    }
+    if !choice.sample.method.is_empty() {
+        lines.push(format!("method={}", choice.sample.method));
+    }
+    if !choice.sample.sigmas.is_empty() {
+        lines.push(format!("sigmas={}", choice.sample.sigmas));
+    }
+    if let Some(width) = choice.sample.width {
+        lines.push(format!("width={width}"));
+    }
+    if let Some(height) = choice.sample.height {
+        lines.push(format!("height={height}"));
+    }
+    lines.join("\n")
+}
+
+fn sd_stamp_matches(want: &str) -> bool {
+    std::fs::read_to_string(common::sd_model_path())
+        .ok()
+        .is_some_and(|text| text.trim() == want.trim())
+}
+
+fn write_stamp(stamp: &str) -> anyhow::Result<()> {
+    let path = common::sd_model_path();
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, format!("{stamp}\n"))
+        .with_context(|| format!("writing {}", path.display()))
 }
 
 fn write_pid_at(path: &Path, pid: u32) -> anyhow::Result<()> {

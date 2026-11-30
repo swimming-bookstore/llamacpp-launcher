@@ -361,6 +361,24 @@ impl Server {
             Some(name) => name.to_string(),
             None => Machine::detect().backend.label().to_string(),
         };
+        // Replacing the tree unlinks the running binary. After that,
+        // /proc/pid/exe is "sd-server (deleted)" and a later stop cannot see the
+        // process that still holds the port. Stop it first.
+        if sd_running() && (!sd_tag_matches(&backend) || sd_exe_deleted()) {
+            eprintln!("stopping sd-server so stable-diffusion.cpp can be upgraded");
+            stop_sd()?;
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            while tcp_open(&self.host, self.port()).await && tokio::time::Instant::now() < deadline
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            if tcp_open(&self.host, self.port()).await {
+                anyhow::bail!(
+                    "{} is in use",
+                    common::router_url(&self.host, self.port())
+                );
+            }
+        }
         let staged = self.sd_zip.clone();
         let server = tokio::task::spawn_blocking(move || {
             llamacpp::sd::ensure_server(&backend, staged.as_deref())
@@ -715,29 +733,44 @@ fn stop_sd() -> anyhow::Result<()> {
     }
     let _ = std::fs::remove_file(&path);
     if stopped {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while sd_running() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if sd_running() {
+            anyhow::bail!("sd-server did not exit");
+        }
         eprintln!("stopped sd-server");
     }
     Ok(())
 }
 
 fn our_sd(pid: u32) -> bool {
-    let server = common::sd_server_path();
-    let Ok(want) = std::fs::canonicalize(&server) else {
-        return false;
-    };
-    process_exe(pid).is_some_and(|exe| exe == want)
+    launched_binary(pid, &common::sd_server_path())
 }
 
 fn our_sd_pids() -> Vec<u32> {
     let server = common::sd_server_path();
-    let Ok(want) = std::fs::canonicalize(&server) else {
-        return Vec::new();
-    };
     let me = std::process::id();
     all_pids()
         .into_iter()
-        .filter(|&pid| pid != me && process_exe(pid).is_some_and(|exe| exe == want))
+        .filter(|&pid| pid != me && launched_binary(pid, &server))
         .collect()
+}
+
+/// True when the installed tag is the pin this host would run. A missing tree
+/// is not current, so the upgrade path stops the server before unpacking.
+fn sd_tag_matches(backend: &str) -> bool {
+    let Ok((tag, _)) = llamacpp::catalog::sd_asset(backend) else {
+        return false;
+    };
+    std::fs::read_to_string(common::sd_dir().join("tag"))
+        .ok()
+        .is_some_and(|text| text.trim() == tag)
+}
+
+fn sd_exe_deleted() -> bool {
+    our_sd_pids().into_iter().any(exe_deleted)
 }
 
 fn sd_running() -> bool {
@@ -790,12 +823,9 @@ fn read_pid(path: &Path) -> Option<u32> {
 
 fn our_llama_server(pid: u32) -> bool {
     let Ok(server) = which_server() else {
-        return false;
+        return launched_binary(pid, &common::llama_server_path());
     };
-    let Ok(want) = std::fs::canonicalize(&server) else {
-        return false;
-    };
-    process_exe(pid).is_some_and(|exe| exe == want)
+    launched_binary(pid, &server) || launched_binary(pid, &common::llama_server_path())
 }
 
 fn stop_server() -> anyhow::Result<()> {
@@ -829,17 +859,76 @@ fn stop_server() -> anyhow::Result<()> {
 }
 
 fn our_llama_server_pids() -> Vec<u32> {
-    let Ok(server) = which_server() else {
-        return Vec::new();
-    };
-    let Ok(want) = std::fs::canonicalize(&server) else {
-        return Vec::new();
-    };
+    let server = which_server().unwrap_or_else(|_| common::llama_server_path());
+    let installed = common::llama_server_path();
     let me = std::process::id();
     all_pids()
         .into_iter()
-        .filter(|&pid| pid != me && process_exe(pid).is_some_and(|exe| exe == want))
+        .filter(|&pid| {
+            pid != me && (launched_binary(pid, &server) || launched_binary(pid, &installed))
+        })
         .collect()
+}
+
+/// The process we spawned, including one whose binary was unlinked out from
+/// under it. Linux then reports `/proc/<pid>/exe` as `path (deleted)`, which is
+/// not the new file at that path, so an inode compare misses the listener.
+fn launched_binary(pid: u32, server: &Path) -> bool {
+    if exe_matches(pid, server) {
+        return true;
+    }
+    argv0_matches(pid, server)
+}
+
+fn exe_matches(pid: u32, server: &Path) -> bool {
+    let Some(text) = exe_link(pid) else {
+        return false;
+    };
+    let live = text.strip_suffix(" (deleted)").unwrap_or(text.as_str());
+    paths_equal(Path::new(live), server)
+}
+
+fn exe_deleted(pid: u32) -> bool {
+    exe_link(pid).is_some_and(|text| text.ends_with(" (deleted)"))
+}
+
+fn argv0_matches(pid: u32, server: &Path) -> bool {
+    let Some(argv0) = cmdline_argv0(pid) else {
+        return false;
+    };
+    paths_equal(&argv0, server)
+}
+
+fn paths_equal(left: &Path, right: &Path) -> bool {
+    if left == right {
+        return true;
+    }
+    match (std::fs::canonicalize(left), std::fs::canonicalize(right)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+fn exe_link(pid: u32) -> Option<String> {
+    process_exe(pid).map(|path| path.to_string_lossy().into_owned())
+}
+
+fn cmdline_argv0(pid: u32) -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let bytes = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        let end = bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len());
+        if end == 0 {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&bytes[..end]);
+        Some(PathBuf::from(text.as_ref()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        None
+    }
 }
 
 fn kill_group(pid: u32) {
@@ -1260,5 +1349,51 @@ fn parse_base(base: &str) -> anyhow::Result<(String, u16)> {
     match hostport.split_once(':') {
         Some((host, port)) => Ok((host.to_string(), port.parse().context("router port")?)),
         None => Ok((hostport.to_string(), 80)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sleep_bin() -> Option<PathBuf> {
+        ["/bin/sleep", "/usr/bin/sleep"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|path| path.is_file())
+    }
+
+    #[test]
+    fn unlinked_server_is_still_ours() {
+        let Some(sleep) = sleep_bin() else {
+            return;
+        };
+        let dir = std::env::temp_dir().join(format!("sd-match-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let server = dir.join("sd-server");
+        std::fs::copy(&sleep, &server).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&server).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&server, perms).unwrap();
+        }
+        let mut child = std::process::Command::new(&server)
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let pid = child.id();
+        assert!(launched_binary(pid, &server), "live binary");
+        std::fs::remove_file(&server).unwrap();
+        assert!(exe_deleted(pid), "kernel should mark the unlinked exe");
+        assert!(
+            launched_binary(pid, &server),
+            "stop must still see the listener after the tree is replaced"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

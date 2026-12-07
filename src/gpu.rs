@@ -193,7 +193,7 @@ mod tests {
     fn rocm_asset_is_the_pinned_amd_build() {
         let asset = crate::catalog::pins().unwrap().llama("rocm").unwrap();
         assert!(asset.name.contains("rocm"));
-        assert!(asset.url.contains("/b12843/"));
+        assert!(asset.url.contains("/b12969/"));
         assert_eq!(asset.sha256.len(), 64);
     }
 
@@ -204,7 +204,7 @@ mod tests {
             .llama("macos-arm64")
             .unwrap();
         assert!(asset.name.contains("macos-arm64"));
-        assert!(asset.url.contains("/b12843/"));
+        assert!(asset.url.contains("/b12969/"));
         assert_eq!(asset.sha256.len(), 64);
     }
 

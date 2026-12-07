@@ -1,5 +1,6 @@
 //! `llamacpp-launcher launch pi --model flint`
 //! `llamacpp-launcher launch pi --model inkling`
+//! `llamacpp-launcher launch pi --model qwen4`
 //! `llamacpp-launcher launch --model minimax-h3`
 //! `llamacpp-launcher launch --model minimax-h3-image`
 //!
@@ -163,7 +164,7 @@ impl CommandExecute for Uninstall {
 
 #[derive(Debug, Parser)]
 struct Server {
-    /// Model to load: `flint`, `inkling`, `minimax-h3`, or `minimax-h3-image`.
+    /// Model to load: `flint`, `inkling`, `qwen4`, `minimax-h3`, or `minimax-h3-image`.
     /// The quant is picked from RAM.
     #[clap(long)]
     model: String,
@@ -334,8 +335,8 @@ impl Server {
             .arg(&choice.hf)
             .arg("-ngl")
             .arg(if self.offload() { "999" } else { "0" });
-        // Inkling's GGUF says 1M. Leave that unset and the cache is huge, and
-        // `--fit` only shrinks device memory, not RAM.
+        // Inkling and Qwen4 say 1M in the GGUF. Leave that unset and the cache is
+        // huge, and `--fit` only shrinks device memory, not RAM.
         if let Some(ctx) = self.context(choice) {
             cmd.arg("--ctx-size").arg(ctx.to_string());
         }
@@ -1167,7 +1168,8 @@ async fn running_build(base: &str) -> Option<u32> {
 }
 
 /// Context Pi should believe. Flint leaves the field unset unless `--ctx` was
-/// passed. Inkling always sets it: the server context is not the 1M GGUF value.
+/// passed. Inkling and Qwen4 always set it: the server context is not the 1M
+/// GGUF value.
 fn pi_context(
     server: &Server,
     choice: &llamacpp::catalog::ModelChoice,
@@ -1208,16 +1210,7 @@ async fn configure_pi(
         "reasoning": choice.reasoning,
     });
     if choice.reasoning {
-        // Inkling's template maps these names, plus `none` for Pi's off.
-        cfg["thinkingLevelMap"] = json!({
-            "off": "none",
-            "minimal": "minimal",
-            "low": "low",
-            "medium": "medium",
-            "high": "high",
-            "xhigh": "xhigh",
-            "max": "max",
-        });
+        cfg["thinkingLevelMap"] = thinking_level_map(choice);
     }
     if let Some(context) = context.filter(|n| *n > 0) {
         cfg["contextWindow"] = json!(context);
@@ -1274,6 +1267,37 @@ fn object(value: Option<Value>) -> Map<String, Value> {
         Some(Value::Object(map)) => map,
         _ => Map::new(),
     }
+}
+
+/// Pi levels for this model. An empty catalog map is Inkling's: every level,
+/// with `off` sent as `none`. Qwen4 lists the levels its template accepts and
+/// nulls the rest, so Pi does not offer `medium`.
+fn thinking_level_map(choice: &llamacpp::catalog::ModelChoice) -> Value {
+    if choice.thinking.is_empty() {
+        return json!({
+            "off": "none",
+            "minimal": "minimal",
+            "low": "low",
+            "medium": "medium",
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": "max",
+        });
+    }
+    let mut map = Map::new();
+    for key in ["off", "minimal", "low", "medium", "high", "xhigh", "max"] {
+        let Some(value) = choice.thinking.get(key) else {
+            continue;
+        };
+        map.insert(
+            (*key).to_string(),
+            match value {
+                Some(level) => json!(level),
+                None => Value::Null,
+            },
+        );
+    }
+    Value::Object(map)
 }
 
 async fn read_json(path: &Path) -> Option<Value> {
@@ -1395,5 +1419,31 @@ mod tests {
         let _ = child.kill();
         let _ = child.wait();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn qwen4_thinking_map_nulls_levels_the_template_rejects() {
+        let pins = llamacpp::catalog::pins().unwrap();
+        let qwen4 = llamacpp::catalog::ModelChoice {
+            hf: pins.qwen4.repo.clone(),
+            ctx: pins.qwen4.ctx,
+            vision: pins.qwen4.vision,
+            reasoning: pins.qwen4.reasoning,
+            thinking: pins.qwen4.thinking.clone(),
+        };
+        let map = thinking_level_map(&qwen4);
+        assert_eq!(map["off"], "off");
+        assert_eq!(map["xhigh"], "xhigh");
+        assert!(map["medium"].is_null());
+        assert!(map["minimal"].is_null());
+        assert!(map["max"].is_null());
+        let inkling = llamacpp::catalog::ModelChoice {
+            hf: pins.inkling.repo.clone(),
+            ctx: pins.inkling.ctx,
+            vision: pins.inkling.vision,
+            reasoning: pins.inkling.reasoning,
+            thinking: pins.inkling.thinking.clone(),
+        };
+        assert_eq!(thinking_level_map(&inkling)["off"], "none");
     }
 }

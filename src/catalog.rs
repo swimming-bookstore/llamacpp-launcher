@@ -1,13 +1,16 @@
 //! Pins. `catalog.json` is bundled. `LLAMACPP_CATALOG` replaces it without a rebuild.
 //! Flint is `ggml-org/Flint-GGUF`. Inkling is `ggml-org/Inkling-2-Mini-GGUF`.
+//! Qwen4 is `ggml-org/Qwen4-35B-A3B-GGUF`. The n-gram table stays on disk, so the
+//! quant marks are the resident weights, not the file size. Its tokenizer is
+//! `qwen4`, so the llama.cpp pin has to be b12969 or newer.
 //! MiniMax-H3 is the video model for stable-diffusion.cpp: the diffusion GGUF
 //! from `leejet/MiniMax-H3-GGUF`, plus the video VAE, audio VAE, and a text
 //! encoder small enough for this machine. MiniMax-H3-Image reuses that text
 //! encoder, with its own diffusion GGUF and image VAE. No audio VAE.
 //! A chat quant is picked from RAM (plus VRAM when layers go to the GPU) and
-//! passed as `-hf repo:quant`. Inkling is `inkling2_loop`, so the llama.cpp pin
-//! has to be a build that knows that architecture. Diffusion files are picked
-//! the same way.
+//! passed as `-hf repo:quant`. Inkling is `inkling2_loop` and Qwen4 is
+//! `qwen4exp`; both need a build that knows that architecture. Diffusion files
+//! are picked the same way.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -26,6 +29,7 @@ pub struct Pins {
     pub pi: HashMap<String, PiRelease>,
     pub flint: Model,
     pub inkling: Model,
+    pub qwen4: Model,
     pub sd: SdPins,
     #[serde(rename = "minimax-h3")]
     pub minimax_h3: DiffusionModel,
@@ -81,6 +85,11 @@ pub struct Model {
     /// Pi should send `reasoning_effort`. The template otherwise stays at high.
     #[serde(default)]
     pub reasoning: bool,
+    /// Pi `thinkingLevelMap`. Missing levels are left to the launcher default.
+    /// `null` marks a level the template rejects. Qwen4 takes `off`, `low`,
+    /// `high`, and `xhigh`; Inkling takes the launcher default.
+    #[serde(default)]
+    pub thinking: HashMap<String, Option<String>>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -96,6 +105,7 @@ pub struct ModelChoice {
     pub ctx: Option<u32>,
     pub vision: bool,
     pub reasoning: bool,
+    pub thinking: HashMap<String, Option<String>>,
 }
 
 impl Pins {
@@ -175,6 +185,7 @@ fn parse(text: &str) -> anyhow::Result<Pins> {
         anyhow::bail!("catalog.json flint is missing");
     }
     require_model("inkling", &pins.inkling)?;
+    require_model("qwen4", &pins.qwen4)?;
     require_sd(&pins.sd)?;
     require_diffusion("minimax-h3", &pins.minimax_h3, false)?;
     require_diffusion("minimax-h3-image", &pins.minimax_h3_image, true)?;
@@ -196,6 +207,14 @@ fn require_model(name: &str, model: &Model) -> anyhow::Result<()> {
     }
     if model.ctx.is_some_and(|ctx| ctx == 0) || model.ctx_min.is_some_and(|ctx| ctx == 0) {
         anyhow::bail!("catalog.json {name} ctx must be greater than 0");
+    }
+    if !model.thinking.is_empty() && !model.reasoning {
+        anyhow::bail!("catalog.json {name}.thinking requires reasoning");
+    }
+    for (level, value) in &model.thinking {
+        if level.is_empty() || value.as_deref().is_some_and(str::is_empty) {
+            anyhow::bail!("catalog.json {name}.thinking has an empty level");
+        }
     }
     Ok(())
 }
@@ -642,7 +661,7 @@ fn resolve_for(name: &str, machine: Machine, offload: bool) -> anyhow::Result<Mo
     let pins = pins()?;
     let key = canonical_model(name).with_context(|| {
         format!(
-            "only `flint`, `inkling`, `minimax-h3`, and `minimax-h3-image` are supported (got `{name}`)"
+            "only `flint`, `inkling`, `qwen4`, `minimax-h3`, and `minimax-h3-image` are supported (got `{name}`)"
         )
     })?;
     if is_diffusion(key) {
@@ -651,6 +670,7 @@ fn resolve_for(name: &str, machine: Machine, offload: bool) -> anyhow::Result<Mo
     let model = match key {
         "flint" => &pins.flint,
         "inkling" => &pins.inkling,
+        "qwen4" => &pins.qwen4,
         other => anyhow::bail!("no catalog entry for `{other}`"),
     };
     let (quant, fits) = pick(&model.quants, machine, offload)
@@ -660,6 +680,7 @@ fn resolve_for(name: &str, machine: Machine, offload: bool) -> anyhow::Result<Mo
         ctx: context(model, fits),
         vision: model.vision,
         reasoning: model.reasoning,
+        thinking: model.thinking.clone(),
     })
 }
 
@@ -667,6 +688,7 @@ fn canonical_model(name: &str) -> Option<&'static str> {
     match name.to_ascii_lowercase().as_str() {
         "flint" => Some("flint"),
         "inkling" | "inkling2" | "inkling-2" | "inkling-2-mini" => Some("inkling"),
+        "qwen4" | "qwen-4" | "qwen4-35b" | "qwen4-35b-a3b" => Some("qwen4"),
         "minimax-h3" | "minimax" | "h3" | "minimax_h3" => Some("minimax-h3"),
         "minimax-h3-image" | "minimax-image" | "h3-image" | "minimax_h3_image" => {
             Some("minimax-h3-image")
@@ -741,16 +763,16 @@ mod tests {
     #[test]
     fn bundled_catalog_has_the_pinned_releases() {
         let pins = parse(BUNDLED).unwrap();
-        assert_eq!(pins.llama.tag, "b12843");
-        assert_eq!(required_llama_build().unwrap(), 12843);
+        assert_eq!(pins.llama.tag, "b12969");
+        assert_eq!(required_llama_build().unwrap(), 12969);
         let rocm = pins.llama("rocm").unwrap();
         assert!(rocm.name.contains("rocm"));
-        assert!(rocm.url.contains("/b12843/"));
+        assert!(rocm.url.contains("/b12969/"));
         assert_eq!(rocm.sha256.len(), 64);
         let cpu = pins.llama("cpu").unwrap();
         assert_eq!(
             cpu.sha256,
-            "742c6c06c363a6f58812d3bef9862a98d3c204ee167cc22edfaa9b1b9e9d386f"
+            "12681bb29e1691d88f2687f7aaed3fae4a22195fa47c395335b12ec57c0dec86"
         );
         let macos = pins.llama("macos-arm64").unwrap();
         assert!(macos.name.contains("macos-arm64"));
@@ -760,8 +782,12 @@ mod tests {
         assert!(pins.pi.contains_key("darwin-arm64"));
         assert_eq!(pins.flint.repo, "ggml-org/Flint-GGUF");
         assert_eq!(pins.inkling.repo, "ggml-org/Inkling-2-Mini-GGUF");
+        assert_eq!(pins.qwen4.repo, "ggml-org/Qwen4-35B-A3B-GGUF");
         assert!(pins.inkling.vision);
         assert!(pins.inkling.reasoning);
+        assert!(pins.inkling.thinking.is_empty());
+        assert!(pins.qwen4.vision);
+        assert!(pins.qwen4.reasoning);
         assert!(!pins.flint.vision);
     }
 
@@ -843,6 +869,61 @@ mod tests {
         assert!(is_diffusion("minimax-h3"));
         assert!(is_diffusion("minimax-image"));
         assert!(!is_diffusion("flint"));
+        assert!(!is_diffusion("qwen4"));
+        assert!(!is_video("qwen-4"));
+    }
+
+    #[test]
+    fn qwen4_quant_follows_resident_memory() {
+        let tight = Machine {
+            backend: Backend::Cpu,
+            vram: None,
+            ram: Some(16 * 1024 * 1024 * 1024),
+        };
+        let q2 = Machine {
+            backend: Backend::Cpu,
+            vram: None,
+            ram: Some(24 * 1024 * 1024 * 1024),
+        };
+        let q4 = Machine {
+            backend: Backend::Vulkan,
+            vram: Some(8 * 1024 * 1024 * 1024),
+            ram: Some(24 * 1024 * 1024 * 1024),
+        };
+        let q8 = Machine {
+            backend: Backend::Rocm,
+            vram: Some(16 * 1024 * 1024 * 1024),
+            ram: Some(32 * 1024 * 1024 * 1024),
+        };
+        let small = resolve_for("qwen4-35b-a3b", tight, false).unwrap();
+        assert_eq!(small.hf, "ggml-org/Qwen4-35B-A3B-GGUF:Q2_K");
+        assert_eq!(small.ctx, Some(32768));
+        assert!(small.vision && small.reasoning);
+        let mid = resolve_for("Qwen4", q2, false).unwrap();
+        assert_eq!(mid.hf, "ggml-org/Qwen4-35B-A3B-GGUF:Q2_K");
+        assert_eq!(mid.ctx, Some(131072));
+        assert_eq!(
+            resolve_for("qwen-4", q4, true).unwrap().hf,
+            "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M"
+        );
+        assert_eq!(
+            resolve_for("qwen4", q8, true).unwrap().hf,
+            "ggml-org/Qwen4-35B-A3B-GGUF:Q8_0"
+        );
+        let thinking = resolve_for("qwen4", q4, true).unwrap().thinking;
+        assert_eq!(thinking.get("off").and_then(Option::as_deref), Some("off"));
+        assert_eq!(thinking.get("low").and_then(Option::as_deref), Some("low"));
+        assert_eq!(
+            thinking.get("high").and_then(Option::as_deref),
+            Some("high")
+        );
+        assert_eq!(
+            thinking.get("xhigh").and_then(Option::as_deref),
+            Some("xhigh")
+        );
+        assert_eq!(thinking.get("minimal"), Some(&None));
+        assert_eq!(thinking.get("medium"), Some(&None));
+        assert_eq!(thinking.get("max"), Some(&None));
     }
 
     #[test]
@@ -990,6 +1071,14 @@ mod tests {
         assert!(!hf_matches(
             "ggml-org/Flint-GGUF:Q4_K_M",
             "ggml-org/Inkling-2-Mini-GGUF:NVFP4"
+        ));
+        assert!(hf_matches(
+            "/cache/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+            "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M"
+        ));
+        assert!(!hf_matches(
+            "/cache/Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf",
+            "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M"
         ));
     }
 }

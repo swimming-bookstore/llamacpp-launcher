@@ -3,6 +3,7 @@
 //! `llamacpp-launcher launch pi --model qwen4`
 //! `llamacpp-launcher launch --model minimax-h3`
 //! `llamacpp-launcher launch --model minimax-h3-image`
+//! `llamacpp-launcher launch --model ideogram-4.6-dev`
 //!
 //! Installs llama.cpp under `~/.llamacpp-launcher/llama` and Pi into
 //! `~/.local/bin` if they are missing, starts the router, and execs Pi.
@@ -164,7 +165,8 @@ impl CommandExecute for Uninstall {
 
 #[derive(Debug, Parser)]
 struct Server {
-    /// Model to load: `flint`, `inkling`, `qwen4`, `minimax-h3`, or `minimax-h3-image`.
+    /// Model to load: `flint`, `inkling`, `qwen4`, `minimax-h3`, `minimax-h3-image`,
+    /// or `ideogram-4.6-dev`.
     /// The quant is picked from RAM.
     #[clap(long)]
     model: String,
@@ -601,6 +603,9 @@ fn start_sd(
     if !sample.sigmas.is_empty() {
         cmd.arg("--sigmas").arg(&sample.sigmas);
     }
+    if !sample.scheduler.is_empty() {
+        cmd.arg("--scheduler").arg(&sample.scheduler);
+    }
     if let Some(width) = sample.width {
         cmd.arg("--width").arg(width.to_string());
     }
@@ -671,6 +676,9 @@ fn diffusion_stamp(choice: &llamacpp::catalog::DiffusionChoice, offload: bool) -
     }
     if !choice.sample.sigmas.is_empty() {
         lines.push(format!("sigmas={}", choice.sample.sigmas));
+    }
+    if !choice.sample.scheduler.is_empty() {
+        lines.push(format!("scheduler={}", choice.sample.scheduler));
     }
     if let Some(width) = choice.sample.width {
         lines.push(format!("width={width}"));

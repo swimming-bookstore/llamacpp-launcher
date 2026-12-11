@@ -7,6 +7,9 @@
 //! from `leejet/MiniMax-H3-GGUF`, plus the video VAE, audio VAE, and a text
 //! encoder small enough for this machine. MiniMax-H3-Image reuses that text
 //! encoder, with its own diffusion GGUF and image VAE. No audio VAE.
+//! Ideogram 4.6 dev is an image model on the same server: one diffusion GGUF,
+//! Qwen3-VL-8B, and the FLUX.2 VAE. No ClipProj, no vision tower, no audio VAE.
+//! It landed in master-1218.
 //! A chat quant is picked from RAM (plus VRAM when layers go to the GPU) and
 //! passed as `-hf repo:quant`. Inkling is `inkling2_loop` and Qwen4 is
 //! `qwen4exp`; both need a build that knows that architecture. Diffusion files
@@ -35,6 +38,8 @@ pub struct Pins {
     pub minimax_h3: DiffusionModel,
     #[serde(rename = "minimax-h3-image")]
     pub minimax_h3_image: DiffusionModel,
+    #[serde(rename = "ideogram-4.6-dev")]
+    pub ideogram_4_6_dev: DiffusionModel,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -187,8 +192,13 @@ fn parse(text: &str) -> anyhow::Result<Pins> {
     require_model("inkling", &pins.inkling)?;
     require_model("qwen4", &pins.qwen4)?;
     require_sd(&pins.sd)?;
-    require_diffusion("minimax-h3", &pins.minimax_h3, false)?;
-    require_diffusion("minimax-h3-image", &pins.minimax_h3_image, true)?;
+    require_diffusion("minimax-h3", &pins.minimax_h3, DiffusionKind::Video)?;
+    require_diffusion("minimax-h3-image", &pins.minimax_h3_image, DiffusionKind::Image)?;
+    require_diffusion(
+        "ideogram-4.6-dev",
+        &pins.ideogram_4_6_dev,
+        DiffusionKind::Image,
+    )?;
     parse_tag_build(&pins.llama.tag)?;
     Ok(pins)
 }
@@ -289,6 +299,10 @@ pub struct Sample {
     pub method: String,
     #[serde(default)]
     pub sigmas: String,
+    /// Sigma scheduler. Ideogram 4.6 dev uses `logit_normal`; MiniMax leaves
+    /// this empty because `--sigmas` already replaces the schedule.
+    #[serde(default)]
+    pub scheduler: String,
     #[serde(default)]
     pub width: Option<u32>,
     #[serde(default)]
@@ -296,14 +310,17 @@ pub struct Sample {
 }
 
 /// A stable-diffusion.cpp model. Diffusion and the text encoder have a few
-/// sizes; the VAEs do not. Video sets `audio_vae`. Image does not.
+/// sizes; the VAEs do not. Video sets `audio_vae`. MiniMax image sets the
+/// ClipProj connector and vision tower. Ideogram 4.6 dev sets neither.
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct DiffusionModel {
     pub repo: String,
     pub diffusion: Vec<Weight>,
     pub llm: Vec<Weight>,
-    pub connector: Weight,
-    pub vision: Weight,
+    #[serde(default)]
+    pub connector: Option<Weight>,
+    #[serde(default)]
+    pub vision: Option<Weight>,
     pub vae: Weight,
     #[serde(default)]
     pub audio_vae: Option<Weight>,
@@ -370,40 +387,60 @@ fn parse_glibc_pin(text: &str) -> anyhow::Result<(u32, u32)> {
     crate::common::parse_glibc(text).with_context(|| format!("`{text}` is not major.minor"))
 }
 
-fn require_diffusion(field: &str, model: &DiffusionModel, image: bool) -> anyhow::Result<()> {
+/// What a diffusion catalog entry has to carry. Video always has an audio VAE.
+/// Image never does, and it needs a build new enough to load it.
+#[derive(Clone, Copy)]
+enum DiffusionKind {
+    Video,
+    Image,
+}
+
+fn require_diffusion(
+    field: &str,
+    model: &DiffusionModel,
+    kind: DiffusionKind,
+) -> anyhow::Result<()> {
     if model.repo.is_empty() || model.diffusion.is_empty() || model.llm.is_empty() {
         anyhow::bail!("catalog.json {field} is missing");
     }
-    for (name, weight) in [
-        ("connector", &model.connector),
-        ("vision", &model.vision),
-        ("vae", &model.vae),
-    ] {
-        require_weight(&format!("{field}.{name}"), weight)?;
+    require_weight(&format!("{field}.vae"), &model.vae)?;
+    if let Some(connector) = &model.connector {
+        require_weight(&format!("{field}.connector"), connector)?;
     }
-    if image {
-        if model.audio_vae.is_some() {
-            anyhow::bail!("catalog.json {field} does not use an audio VAE");
+    if let Some(vision) = &model.vision {
+        require_weight(&format!("{field}.vision"), vision)?;
+    }
+    match kind {
+        DiffusionKind::Image => {
+            if model.audio_vae.is_some() {
+                anyhow::bail!("catalog.json {field} does not use an audio VAE");
+            }
+            if model.sd_build == 0 {
+                anyhow::bail!("catalog.json {field}.sd_build is missing");
+            }
+            // `--sigmas` and `--scheduler` are alternatives. MiniMax-H3-Image
+            // uses the preset; Ideogram 4.6 dev uses logit_normal.
+            if model.sample.steps.is_none()
+                || model.sample.method.is_empty()
+                || (model.sample.sigmas.is_empty() && model.sample.scheduler.is_empty())
+                || model.sample.width.is_none()
+                || model.sample.height.is_none()
+            {
+                anyhow::bail!(
+                    "catalog.json {field}.sample needs steps, method, width, height, and sigmas or scheduler"
+                );
+            }
         }
-        if model.sd_build == 0 {
-            anyhow::bail!("catalog.json {field}.sd_build is missing");
+        DiffusionKind::Video => {
+            let audio = model
+                .audio_vae
+                .as_ref()
+                .with_context(|| format!("catalog.json {field}.audio_vae is missing"))?;
+            require_weight(&format!("{field}.audio_vae"), audio)?;
+            if model.connector.is_none() || model.vision.is_none() {
+                anyhow::bail!("catalog.json {field} needs connector and vision");
+            }
         }
-        if model.sample.steps.is_none()
-            || model.sample.method.is_empty()
-            || model.sample.sigmas.is_empty()
-            || model.sample.width.is_none()
-            || model.sample.height.is_none()
-        {
-            anyhow::bail!(
-                "catalog.json {field}.sample needs steps, method, sigmas, width, and height"
-            );
-        }
-    } else {
-        let audio = model
-            .audio_vae
-            .as_ref()
-            .with_context(|| format!("catalog.json {field}.audio_vae is missing"))?;
-        require_weight(&format!("{field}.audio_vae"), audio)?;
     }
     for weight in model.diffusion.iter().chain(model.llm.iter()) {
         require_weight(field, weight)?;
@@ -503,10 +540,11 @@ fn resolve_diffusion_for(
     let connector = if llm.connector.is_empty() {
         None
     } else {
-        Some(model.connector.clone())
+        model.connector.clone()
     };
-    // The 32B encoder ships its own vision tower. The 4B one does not.
-    let vision = connector.is_some().then(|| model.vision.clone());
+    // The 32B MiniMax encoder ships its own vision tower. The 4B one does not.
+    // Ideogram 4.6 dev has no connector and no separate vision file.
+    let vision = connector.as_ref().and_then(|_| model.vision.clone());
     Ok(DiffusionChoice {
         id: key.to_string(),
         label: diffusion_label(key).to_string(),
@@ -526,6 +564,7 @@ fn diffusion_model<'a>(pins: &'a Pins, key: &str) -> anyhow::Result<&'a Diffusio
     match key {
         "minimax-h3" => Ok(&pins.minimax_h3),
         "minimax-h3-image" => Ok(&pins.minimax_h3_image),
+        "ideogram-4.6-dev" => Ok(&pins.ideogram_4_6_dev),
         other => anyhow::bail!("no catalog entry for `{other}`"),
     }
 }
@@ -534,6 +573,7 @@ pub fn diffusion_label(id: &str) -> &'static str {
     match id {
         "minimax-h3" => "MiniMax-H3",
         "minimax-h3-image" => "MiniMax-H3-Image",
+        "ideogram-4.6-dev" => "Ideogram 4.6 dev",
         _ => "model",
     }
 }
@@ -587,8 +627,9 @@ pub fn sd_build_supports(tag: &str, need: u32) -> bool {
 }
 
 /// Refuse a diffusion model the pinned build for this host cannot load.
-/// MiniMax-H3-Image arrived in master-1088. The glibc 2.38 pin is older, and
-/// downloading its weights would leave a server that cannot start them.
+/// MiniMax-H3-Image arrived in master-1088. Ideogram 4.6 dev arrived in
+/// master-1218. A host whose pin is older is told, instead of fetching
+/// weights that server cannot load.
 pub fn require_diffusion_sd(name: &str) -> anyhow::Result<()> {
     let pins = pins()?;
     let key = canonical_model(name)
@@ -661,7 +702,7 @@ fn resolve_for(name: &str, machine: Machine, offload: bool) -> anyhow::Result<Mo
     let pins = pins()?;
     let key = canonical_model(name).with_context(|| {
         format!(
-            "only `flint`, `inkling`, `qwen4`, `minimax-h3`, and `minimax-h3-image` are supported (got `{name}`)"
+            "only `flint`, `inkling`, `qwen4`, `minimax-h3`, `minimax-h3-image`, and `ideogram-4.6-dev` are supported (got `{name}`)"
         )
     })?;
     if is_diffusion(key) {
@@ -693,6 +734,12 @@ fn canonical_model(name: &str) -> Option<&'static str> {
         "minimax-h3-image" | "minimax-image" | "h3-image" | "minimax_h3_image" => {
             Some("minimax-h3-image")
         }
+        "ideogram-4.6-dev"
+        | "ideogram-4.6"
+        | "ideogram4.6"
+        | "ideogram4-6"
+        | "ideogram46"
+        | "ideogram" => Some("ideogram-4.6-dev"),
         _ => None,
     }
 }
@@ -704,14 +751,17 @@ pub fn is_video(name: &str) -> bool {
 
 /// Image models are served by stable-diffusion.cpp, not llama-server.
 pub fn is_image(name: &str) -> bool {
-    canonical_model(name) == Some("minimax-h3-image")
+    matches!(
+        canonical_model(name),
+        Some("minimax-h3-image" | "ideogram-4.6-dev")
+    )
 }
 
 /// Stable-diffusion.cpp models. Chat models stay on llama-server.
 pub fn is_diffusion(name: &str) -> bool {
     matches!(
         canonical_model(name),
-        Some("minimax-h3" | "minimax-h3-image")
+        Some("minimax-h3" | "minimax-h3-image" | "ideogram-4.6-dev")
     )
 }
 
@@ -866,8 +916,12 @@ mod tests {
         assert!(!is_video("inkling"));
         assert!(!is_video("minimax-h3-image"));
         assert!(is_image("H3-Image"));
+        assert!(is_image("ideogram-4.6"));
+        assert!(is_image("Ideogram"));
+        assert!(!is_video("ideogram-4.6-dev"));
         assert!(is_diffusion("minimax-h3"));
         assert!(is_diffusion("minimax-image"));
+        assert!(is_diffusion("ideogram4-6"));
         assert!(!is_diffusion("flint"));
         assert!(!is_diffusion("qwen4"));
         assert!(!is_video("qwen-4"));
@@ -1041,16 +1095,26 @@ mod tests {
         assert!(sd_build_supports("master-1043-3be2378", 0));
         assert_eq!(parse_sd_build("master-1088-32d516c"), Some(1088));
         assert_eq!(parse_sd_build("b12843"), None);
+        assert!(sd_build_supports(
+            &pins.sd.releases.get("current").unwrap().tag,
+            pins.ideogram_4_6_dev.sd_build
+        ));
+        assert!(!sd_build_supports(
+            &pins.sd.releases.get("glibc-2.38").unwrap().tag,
+            pins.ideogram_4_6_dev.sd_build
+        ));
     }
 
     #[test]
     fn sd_asset_names_match_the_pin() {
         let pins = parse(BUNDLED).unwrap();
         let current = pins.sd.releases.get("current").unwrap();
-        assert!(current.assets.get("cpu").unwrap().name.contains("26.04"));
+        assert!(current.assets.get("cpu").unwrap().name.contains("24.04"));
+        assert!(current.assets.get("cpu").unwrap().name.contains("9e2415c"));
         assert!(current.assets.get("rocm").unwrap().name.contains("rocm"));
         let older = pins.sd.releases.get("glibc-2.38").unwrap();
         assert!(older.assets.get("cpu").unwrap().name.contains("24.04"));
+        assert!(parse_sd_build(&current.tag).unwrap() > parse_sd_build(&older.tag).unwrap());
         assert_eq!(older.assets.get("cpu").unwrap().sha256.len(), 64);
     }
 
@@ -1080,5 +1144,46 @@ mod tests {
             "/cache/Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf",
             "ggml-org/Qwen4-35B-A3B-GGUF:Q4_K_M"
         ));
+    }
+
+    #[test]
+    fn ideogram_4_6_dev_picks_qwen3vl_and_skips_minimax_extras() {
+        let tight = Machine {
+            backend: Backend::Cpu,
+            vram: None,
+            ram: Some(24 * 1024 * 1024 * 1024),
+        };
+        let large = Machine {
+            backend: Backend::Rocm,
+            vram: Some(24 * 1024 * 1024 * 1024),
+            ram: Some(48 * 1024 * 1024 * 1024),
+        };
+        let small = resolve_diffusion_for("ideogram-4.6", tight, false).unwrap();
+        assert_eq!(small.id, "ideogram-4.6-dev");
+        assert_eq!(small.label, "Ideogram 4.6 dev");
+        assert_eq!(small.repo, "leejet/Ideogram-4.6-dev-GGUF");
+        assert_eq!(small.diffusion.file_name(), "ideogram_4.6-Q4_K_M.gguf");
+        assert_eq!(small.llm.file_name(), "Qwen3VL-8B-Instruct-Q4_K_M.gguf");
+        assert!(small
+            .llm
+            .url(&small.repo)
+            .contains("Qwen/Qwen3-VL-8B-Instruct-GGUF"));
+        assert_eq!(small.vae.file_name(), "flux2-vae.safetensors");
+        assert!(small.vae.url("").contains("Comfy-Org/flux2-dev"));
+        assert!(small.connector.is_none());
+        assert!(small.vision.is_none());
+        assert!(small.audio_vae.is_none());
+        assert_eq!(small.sample.steps, Some(12));
+        assert_eq!(small.sample.method, "euler");
+        assert_eq!(small.sample.scheduler, "logit_normal");
+        assert!(small.sample.sigmas.is_empty());
+        assert_eq!(small.sample.width, Some(1024));
+        assert_eq!(small.sample.height, Some(1024));
+        assert_eq!(small.sd_build, 1218);
+        assert_eq!(diffusion_files(&small).len(), 3);
+        let big = resolve_diffusion_for("ideogram", large, true).unwrap();
+        assert_eq!(big.diffusion.file_name(), "ideogram_4.6-Q8_0.gguf");
+        assert_eq!(big.llm.file_name(), "Qwen3VL-8B-Instruct-Q8_0.gguf");
+        assert!(big.connector.is_none());
     }
 }

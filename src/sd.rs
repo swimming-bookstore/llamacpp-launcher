@@ -1,12 +1,13 @@
-//! stable-diffusion.cpp for MiniMax-H3 and MiniMax-H3-Image.
+//! stable-diffusion.cpp for MiniMax-H3, MiniMax-H3-Image, and Ideogram 4.6 dev.
 //!
 //! The release is a zip of `sd-server` and the libraries it loads from
 //! `$ORIGIN`, so the tree stays together under `~/.llamacpp-launcher/sd`.
 //! The ROCm zip was linked against AMD's wheel runtime and does not contain
-//! `libhipblas.so.3`; that runtime is fetched beside it. Linux CPU and Vulkan
-//! builds from the newest pin need glibc 2.43; an older host gets the last
-//! Ubuntu 24.04 pin instead of a binary that will not start. That older pin
-//! loads MiniMax-H3 and does not load MiniMax-H3-Image.
+//! `libhipblas.so.3`; that runtime is fetched beside it. The current pin is
+//! an Ubuntu 24.04 build, which also runs on a newer glibc. A host older than
+//! that gets the last master-1043 pin instead of a binary that will not start.
+//! That older pin loads MiniMax-H3 and does not load MiniMax-H3-Image or
+//! Ideogram 4.6 dev.
 //! Weights are separate files. `sd-server` has no `-hf`, so each one is fetched
 //! here, with a progress line, and checked against the pin before the server
 //! is started.
@@ -462,7 +463,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let model = catalog::pins().unwrap().minimax_h3;
-        let weight = model.connector.clone();
+        let weight = model.connector.clone().unwrap();
         let path = fetch_weight(&dir, &weight, &model.repo).unwrap();
         assert!(stamped(&path, &weight));
         let _ = std::fs::remove_dir_all(&dir);

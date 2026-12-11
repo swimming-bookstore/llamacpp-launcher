@@ -1,272 +1,347 @@
 {
-  "llama": {
-    "tag": "b12969",
-    "url": "https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}",
-    "assets": {
-      "cpu": {
-        "name": "llama-b12969-bin-ubuntu-x64.tar.gz",
-        "sha256": "12681bb29e1691d88f2687f7aaed3fae4a22195fa47c395335b12ec57c0dec86"
-      },
-      "rocm": {
-        "name": "llama-b12969-bin-ubuntu-rocm-10.0-x64.tar.gz",
-        "sha256": "37ef37f57854f4ad1a70eed2f4daef16841f007d803f0b627cec7f1501e7910e"
-      },
-      "vulkan": {
-        "name": "llama-b12969-bin-ubuntu-vulkan-x64.tar.gz",
-        "sha256": "0c2a4668bb8d1dc2cf968796620966e73faaae23dc652b279cc718fa538e3da0"
-      },
-      "macos-arm64": {
-        "name": "llama-b12969-bin-macos-arm64.tar.gz",
-        "sha256": "e0cc727cd259ab9d6019c42fac923bada1ea6b99399922ee80b0ade3f4ed61f9"
-      },
-      "macos-x64": {
-        "name": "llama-b12969-bin-macos-x64.tar.gz",
-        "sha256": "4f721762584e9b7d237e82dbec634aad57b80c05ac9723948316ad5f413c3185"
-      }
-    }
-  },
-  "pi": {
-    "linux-x64": {
-      "url": "https://github.com/badlogic/pi-mono/releases/download/v1.4.0/pi-linux-x64.tar.gz",
-      "sha256": "f2e4e4329603223d03260cdb8bd5033dbdc1f73ba58ab8939db2e56546e115d2"
-    },
-    "linux-arm64": {
-      "url": "https://github.com/badlogic/pi-mono/releases/download/v1.4.0/pi-linux-arm64.tar.gz",
-      "sha256": "fa5829c7ef83ffeaebba015715c8306220f89b2aa8a00154efbba98dd5440156"
-    },
-    "darwin-arm64": {
-      "url": "https://github.com/badlogic/pi-mono/releases/download/v1.4.0/pi-darwin-arm64.tar.gz",
-      "sha256": "79d9979d76a2a5adb7c28e27e9b44629928ccd0dc9fbb6ae7217860bd5e8be5d"
-    },
-    "darwin-x64": {
-      "url": "https://github.com/badlogic/pi-mono/releases/download/v1.4.0/pi-darwin-x64.tar.gz",
-      "sha256": "1bdefc9e1074c1de458ea9f2e43e6013ce49cd05326009b3de144037036585e2"
-    }
-  },
-  "flint": {
-    "repo": "ggml-org/Flint-GGUF",
-    "quants": [
-      { "hf": "BF16", "gib": 80 },
-      { "hf": "Q8_0", "gib": 42 },
-      { "hf": "Q4_K_M", "gib": 24 }
-    ]
-  },
-  "inkling": {
-    "repo": "ggml-org/Inkling-2-Mini-GGUF",
-    "vision": true,
-    "reasoning": true,
-    "ctx": 131072,
-    "ctx_min": 32768,
-    "quants": [
-      { "hf": "BF16", "gib": 53 },
-      { "hf": "Q8_0", "gib": 28 },
-      { "hf": "NVFP4", "gib": 18 }
-    ]
-  },
-  "qwen4": {
-    "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
-    "vision": true,
-    "reasoning": true,
-    "ctx": 131072,
-    "ctx_min": 32768,
-    "thinking": {
-      "off": "off",
-      "minimal": null,
-      "low": "low",
-      "medium": null,
-      "high": "high",
-      "xhigh": "xhigh",
-      "max": null
-    },
-    "quants": [
-      { "hf": "Q8_0", "gib": 35 },
-      { "hf": "Q4_K_M", "gib": 20 },
-      { "hf": "Q2_K", "gib": 16 }
-    ]
-  },
-  "sd": {
-    "repo": "https://github.com/leejet/stable-diffusion.cpp",
-    "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/{tag}/{name}",
-    "releases": {
-      "current": {
-        "tag": "master-1154-3d0df00",
-        "glibc": "2.43",
+    "llama": {
+        "tag": "b12969",
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/{tag}/{name}",
         "assets": {
-          "cpu": {
-            "name": "sd-master-3d0df00-bin-Linux-Ubuntu-26.04-x86_64.zip",
-            "sha256": "a8b008b051b4046b24c787826b1d40952a359c58499b25309abde6b9521a4037"
-          },
-          "rocm": {
-            "name": "sd-master-3d0df00-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
-            "sha256": "7648f82e3007c260bbe240705911e80d979c60e1ec8f2b637abb49e4efaa365c"
-          },
-          "vulkan": {
-            "name": "sd-master-3d0df00-bin-Linux-Ubuntu-26.04-x86_64-vulkan.zip",
-            "sha256": "68216cd228df8035453d09f2b14c0fbe986b2051fe8ea55b23f1138c3feaf38d"
-          },
-          "macos-arm64": {
-            "name": "sd-master-3d0df00-bin-Darwin-macOS-26.7.2-arm64.zip",
-            "sha256": "243e03001eafb206a47a9e121117a252d530aba9c0f31f5f48e55fdfdcedfd77"
-          }
+            "cpu": {
+                "name": "llama-b12969-bin-ubuntu-x64.tar.gz",
+                "sha256": "12681bb29e1691d88f2687f7aaed3fae4a22195fa47c395335b12ec57c0dec86"
+            },
+            "rocm": {
+                "name": "llama-b12969-bin-ubuntu-rocm-10.0-x64.tar.gz",
+                "sha256": "37ef37f57854f4ad1a70eed2f4daef16841f007d803f0b627cec7f1501e7910e"
+            },
+            "vulkan": {
+                "name": "llama-b12969-bin-ubuntu-vulkan-x64.tar.gz",
+                "sha256": "0c2a4668bb8d1dc2cf968796620966e73faaae23dc652b279cc718fa538e3da0"
+            },
+            "macos-arm64": {
+                "name": "llama-b12969-bin-macos-arm64.tar.gz",
+                "sha256": "e0cc727cd259ab9d6019c42fac923bada1ea6b99399922ee80b0ade3f4ed61f9"
+            },
+            "macos-x64": {
+                "name": "llama-b12969-bin-macos-x64.tar.gz",
+                "sha256": "4f721762584e9b7d237e82dbec634aad57b80c05ac9723948316ad5f413c3185"
+            }
         }
-      },
-      "glibc-2.38": {
-        "tag": "master-1043-3be2378",
-        "glibc": "2.38",
-        "assets": {
-          "cpu": {
-            "name": "sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64.zip",
-            "sha256": "01e1c773c1bc2a6276952f6dbd13294e58b7255c659b4a770086934c4e8fad3a"
-          },
-          "rocm": {
-            "name": "sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
-            "sha256": "0058c3547163d455c478ab593653908bfaadaf2d48e4224ad9669e9509b1c67d"
-          },
-          "vulkan": {
-            "name": "sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
-            "sha256": "7608901016fb4a348bc5b75c46fc971085dadadf44e6f30daa97301844b1ce2e"
-          },
-          "macos-arm64": {
-            "name": "sd-master-3be2378-bin-Darwin-macOS-26.6.2-arm64.zip",
-            "sha256": "ec40c7b84d86333ea89a9a52745fce25c3081122f6207a4370f35b504df99252"
-          }
+    },
+    "pi": {
+        "linux-x64": {
+            "url": "https://github.com/badlogic/pi-mono/releases/download/v1.4.0/pi-linux-x64.tar.gz",
+            "sha256": "f2e4e4329603223d03260cdb8bd5033dbdc1f73ba58ab8939db2e56546e115d2"
+        },
+        "linux-arm64": {
+            "url": "https://github.com/badlogic/pi-mono/releases/download/v1.4.0/pi-linux-arm64.tar.gz",
+            "sha256": "fa5829c7ef83ffeaebba015715c8306220f89b2aa8a00154efbba98dd5440156"
+        },
+        "darwin-arm64": {
+            "url": "https://github.com/badlogic/pi-mono/releases/download/v1.4.0/pi-darwin-arm64.tar.gz",
+            "sha256": "79d9979d76a2a5adb7c28e27e9b44629928ccd0dc9fbb6ae7217860bd5e8be5d"
+        },
+        "darwin-x64": {
+            "url": "https://github.com/badlogic/pi-mono/releases/download/v1.4.0/pi-darwin-x64.tar.gz",
+            "sha256": "1bdefc9e1074c1de458ea9f2e43e6013ce49cd05326009b3de144037036585e2"
         }
-      }
+    },
+    "flint": {
+        "repo": "ggml-org/Flint-GGUF",
+        "quants": [
+            {
+                "hf": "BF16",
+                "gib": 80
+            },
+            {
+                "hf": "Q8_0",
+                "gib": 42
+            },
+            {
+                "hf": "Q4_K_M",
+                "gib": 24
+            }
+        ]
+    },
+    "inkling": {
+        "repo": "ggml-org/Inkling-2-Mini-GGUF",
+        "vision": true,
+        "reasoning": true,
+        "ctx": 131072,
+        "ctx_min": 32768,
+        "quants": [
+            {
+                "hf": "BF16",
+                "gib": 53
+            },
+            {
+                "hf": "Q8_0",
+                "gib": 28
+            },
+            {
+                "hf": "NVFP4",
+                "gib": 18
+            }
+        ]
+    },
+    "qwen4": {
+        "repo": "ggml-org/Qwen4-35B-A3B-GGUF",
+        "vision": true,
+        "reasoning": true,
+        "ctx": 131072,
+        "ctx_min": 32768,
+        "thinking": {
+            "off": "off",
+            "minimal": null,
+            "low": "low",
+            "medium": null,
+            "high": "high",
+            "xhigh": "xhigh",
+            "max": null
+        },
+        "quants": [
+            {
+                "hf": "Q8_0",
+                "gib": 35
+            },
+            {
+                "hf": "Q4_K_M",
+                "gib": 20
+            },
+            {
+                "hf": "Q2_K",
+                "gib": 16
+            }
+        ]
+    },
+    "sd": {
+        "repo": "https://github.com/leejet/stable-diffusion.cpp",
+        "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/{tag}/{name}",
+        "releases": {
+            "current": {
+                "tag": "master-1221-9e2415c",
+                "glibc": "2.38",
+                "assets": {
+                    "cpu": {
+                        "name": "sd-master-9e2415c-bin-Linux-Ubuntu-24.04-x86_64.zip",
+                        "sha256": "2d7ea84296735ef79c3ed64a704ebe98188426191e253f167987446d4b3ab7be"
+                    },
+                    "rocm": {
+                        "name": "sd-master-9e2415c-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
+                        "sha256": "20ca6c64b09e9bbdf087f66c6561e08545056010e609d990c10e9a34b7066760"
+                    },
+                    "vulkan": {
+                        "name": "sd-master-9e2415c-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
+                        "sha256": "213228b823a942aed6e04409a51651cfd3d32a0fdcb3a96a6cbf406b990fc34e"
+                    },
+                    "macos-arm64": {
+                        "name": "sd-master-9e2415c-bin-Darwin-macOS-26.7.3-arm64.zip",
+                        "sha256": "558b0c3712e6158b0c27eedac4410d194a241b460f00161d175271e518e653b4"
+                    }
+                }
+            },
+            "glibc-2.38": {
+                "tag": "master-1043-3be2378",
+                "glibc": "2.38",
+                "assets": {
+                    "cpu": {
+                        "name": "sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64.zip",
+                        "sha256": "01e1c773c1bc2a6276952f6dbd13294e58b7255c659b4a770086934c4e8fad3a"
+                    },
+                    "rocm": {
+                        "name": "sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64-rocm-10.1.0.zip",
+                        "sha256": "0058c3547163d455c478ab593653908bfaadaf2d48e4224ad9669e9509b1c67d"
+                    },
+                    "vulkan": {
+                        "name": "sd-master-3be2378-bin-Linux-Ubuntu-24.04-x86_64-vulkan.zip",
+                        "sha256": "7608901016fb4a348bc5b75c46fc971085dadadf44e6f30daa97301844b1ce2e"
+                    },
+                    "macos-arm64": {
+                        "name": "sd-master-3be2378-bin-Darwin-macOS-26.6.2-arm64.zip",
+                        "sha256": "ec40c7b84d86333ea89a9a52745fce25c3081122f6207a4370f35b504df99252"
+                    }
+                }
+            }
+        }
+    },
+    "minimax-h3": {
+        "repo": "leejet/MiniMax-H3-GGUF",
+        "diffusion": [
+            {
+                "name": "minimax_h3_fl2va-Q4_K_M.gguf",
+                "gib": 80,
+                "size": 18779848448,
+                "sha256": "a25ee3184dd56e7fc5c8db1508d2e48a7e3c92919b516935c6059e4228e16107"
+            },
+            {
+                "name": "minimax_h3_fl2va_pruned-Q4_K_M.gguf",
+                "gib": 24,
+                "size": 11420663904,
+                "sha256": "dd948e08ad0ba3c71bd42f368e283dd82e790f5122a63b276e22a3e0283d0c10"
+            }
+        ],
+        "llm": [
+            {
+                "repo": "leejet/MiniMax-H3-GGUF",
+                "name": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+                "gib": 80,
+                "size": 18218065024,
+                "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
+            },
+            {
+                "repo": "leejet/MiniMax-H3-GGUF",
+                "name": "qwen3vl_32b_minimax_h3-Q2_K_M.gguf",
+                "gib": 48,
+                "size": 13102161024,
+                "sha256": "a8ccadccd57ef34c838ffb8a7da8368bb554721b2760274a1d3b0df63960b997"
+            },
+            {
+                "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+                "name": "Qwen3VL-4B-Instruct-Q8_0.gguf",
+                "gib": 16,
+                "size": 4280406144,
+                "sha256": "054721f478bc5fa6beffb7f38eae575d45298f88cbb8d2f83ef675a727863eb1",
+                "connector": "mmh3-4b-ClipProj-v3.1.safetensors"
+            }
+        ],
+        "connector": {
+            "repo": "NicoLab28/ClipProj-MiniMax-H3",
+            "name": "mmh3-4b-ClipProj-v3.1.safetensors",
+            "size": 26256128,
+            "sha256": "0184e5c8d666a131962506d21949c2d8a8c6f33445b7b5e347e9a7e0a5baa819"
+        },
+        "vision": {
+            "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+            "name": "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
+            "size": 453974304,
+            "sha256": "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d"
+        },
+        "vae": {
+            "repo": "Comfy-Org/MiniMax-H3",
+            "name": "vae/minimax_h3_video_vae_fp16.safetensors",
+            "file": "minimax_h3_video_vae_fp16.safetensors",
+            "size": 5207808496,
+            "sha256": "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"
+        },
+        "audio_vae": {
+            "repo": "Comfy-Org/MiniMax-H3",
+            "name": "vae/minimax_h3_audio_vae_fp32.safetensors",
+            "file": "minimax_h3_audio_vae_fp32.safetensors",
+            "size": 605254808,
+            "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"
+        }
+    },
+    "minimax-h3-image": {
+        "repo": "unsloth/MiniMax-H3-Image-GGUF",
+        "sd_build": 1088,
+        "sample": {
+            "steps": 6,
+            "method": "euler",
+            "sigmas": "minimax-h3-image",
+            "width": 1024,
+            "height": 1024
+        },
+        "diffusion": [
+            {
+                "name": "minimax_h3_image_pruned-Q8_0.gguf",
+                "gib": 80,
+                "size": 22026760928,
+                "sha256": "ff5ed88d968e9fc3c3352101592ba83f963879ae3118ce9ab9eb7946aad70255"
+            },
+            {
+                "name": "minimax_h3_image_pruned-Q4_K_M.gguf",
+                "gib": 24,
+                "size": 12721119968,
+                "sha256": "ef784687ff25a974191d00f941388060ef971286fbd2e98b2769fa78c8d599a8"
+            }
+        ],
+        "llm": [
+            {
+                "repo": "leejet/MiniMax-H3-GGUF",
+                "name": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
+                "gib": 80,
+                "size": 18218065024,
+                "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
+            },
+            {
+                "repo": "leejet/MiniMax-H3-GGUF",
+                "name": "qwen3vl_32b_minimax_h3-Q2_K_M.gguf",
+                "gib": 48,
+                "size": 13102161024,
+                "sha256": "a8ccadccd57ef34c838ffb8a7da8368bb554721b2760274a1d3b0df63960b997"
+            },
+            {
+                "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+                "name": "Qwen3VL-4B-Instruct-Q8_0.gguf",
+                "gib": 16,
+                "size": 4280406144,
+                "sha256": "054721f478bc5fa6beffb7f38eae575d45298f88cbb8d2f83ef675a727863eb1",
+                "connector": "mmh3-4b-ClipProj-v3.1.safetensors"
+            }
+        ],
+        "connector": {
+            "repo": "NicoLab28/ClipProj-MiniMax-H3",
+            "name": "mmh3-4b-ClipProj-v3.1.safetensors",
+            "size": 26256128,
+            "sha256": "0184e5c8d666a131962506d21949c2d8a8c6f33445b7b5e347e9a7e0a5baa819"
+        },
+        "vision": {
+            "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
+            "name": "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
+            "size": 453974304,
+            "sha256": "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d"
+        },
+        "vae": {
+            "repo": "Comfy-Org/MiniMax-H3-Image",
+            "name": "vae/minimax_h3_image_vae_fp16.safetensors",
+            "file": "minimax_h3_image_vae_fp16.safetensors",
+            "size": 1168505312,
+            "sha256": "d80e9c2e5cfc9844869961ff5a58c9a9e52182df6bfb30b26018dd7f348721af"
+        }
+    },
+    "ideogram-4.6-dev": {
+        "repo": "leejet/Ideogram-4.6-dev-GGUF",
+        "sd_build": 1218,
+        "sample": {
+            "steps": 12,
+            "method": "euler",
+            "scheduler": "logit_normal",
+            "width": 1024,
+            "height": 1024
+        },
+        "diffusion": [
+            {
+                "name": "ideogram_4.6-Q8_0.gguf",
+                "gib": 48,
+                "size": 10140666976,
+                "sha256": "84dd83b70bbec8537c59dfc98017f4137f75344d1d36ee6898023182319e6c24"
+            },
+            {
+                "name": "ideogram_4.6-Q4_K_M.gguf",
+                "gib": 24,
+                "size": 5808999520,
+                "sha256": "9eab2ae11245f83db74bae76af1a6fae24d68f5de6fdcfb90ff8bd84a4323f0e"
+            }
+        ],
+        "llm": [
+            {
+                "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+                "name": "Qwen3VL-8B-Instruct-Q8_0.gguf",
+                "gib": 48,
+                "size": 8709519456,
+                "sha256": "0d264b3941185d00a74f75c4245521dae088ff1efc90ab8d1754e83f5844adb0"
+            },
+            {
+                "repo": "Qwen/Qwen3-VL-8B-Instruct-GGUF",
+                "name": "Qwen3VL-8B-Instruct-Q4_K_M.gguf",
+                "gib": 16,
+                "size": 5027784800,
+                "sha256": "67d1659bfe71b89d50b45a4ad1a9e5b997e5bb16ce5da66a6a6167abd569e9e2"
+            }
+        ],
+        "vae": {
+            "repo": "Comfy-Org/flux2-dev",
+            "name": "split_files/vae/flux2-vae.safetensors",
+            "file": "flux2-vae.safetensors",
+            "size": 336213556,
+            "sha256": "d64f3a68e1cc4f9f4e29b6e0da38a0204fe9a49f2d4053f0ec1fa1ca02f9c4b5"
+        }
     }
-  },
-  "minimax-h3": {
-    "repo": "leejet/MiniMax-H3-GGUF",
-    "diffusion": [
-      {
-        "name": "minimax_h3_fl2va-Q4_K_M.gguf",
-        "gib": 80,
-        "size": 18779848448,
-        "sha256": "a25ee3184dd56e7fc5c8db1508d2e48a7e3c92919b516935c6059e4228e16107"
-      },
-      {
-        "name": "minimax_h3_fl2va_pruned-Q4_K_M.gguf",
-        "gib": 24,
-        "size": 11420663904,
-        "sha256": "dd948e08ad0ba3c71bd42f368e283dd82e790f5122a63b276e22a3e0283d0c10"
-      }
-    ],
-    "llm": [
-      {
-        "repo": "leejet/MiniMax-H3-GGUF",
-        "name": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
-        "gib": 80,
-        "size": 18218065024,
-        "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
-      },
-      {
-        "repo": "leejet/MiniMax-H3-GGUF",
-        "name": "qwen3vl_32b_minimax_h3-Q2_K_M.gguf",
-        "gib": 48,
-        "size": 13102161024,
-        "sha256": "a8ccadccd57ef34c838ffb8a7da8368bb554721b2760274a1d3b0df63960b997"
-      },
-      {
-        "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
-        "name": "Qwen3VL-4B-Instruct-Q8_0.gguf",
-        "gib": 16,
-        "size": 4280406144,
-        "sha256": "054721f478bc5fa6beffb7f38eae575d45298f88cbb8d2f83ef675a727863eb1",
-        "connector": "mmh3-4b-ClipProj-v3.1.safetensors"
-      }
-    ],
-    "connector": {
-      "repo": "NicoLab28/ClipProj-MiniMax-H3",
-      "name": "mmh3-4b-ClipProj-v3.1.safetensors",
-      "size": 26256128,
-      "sha256": "0184e5c8d666a131962506d21949c2d8a8c6f33445b7b5e347e9a7e0a5baa819"
-    },
-    "vision": {
-      "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
-      "name": "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
-      "size": 453974304,
-      "sha256": "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d"
-    },
-    "vae": {
-      "repo": "Comfy-Org/MiniMax-H3",
-      "name": "vae/minimax_h3_video_vae_fp16.safetensors",
-      "file": "minimax_h3_video_vae_fp16.safetensors",
-      "size": 5207808496,
-      "sha256": "7c1f131492e7eddacaac9069a61b81bdd39de5cc96561e677c5eab1cdce5e522"
-    },
-    "audio_vae": {
-      "repo": "Comfy-Org/MiniMax-H3",
-      "name": "vae/minimax_h3_audio_vae_fp32.safetensors",
-      "file": "minimax_h3_audio_vae_fp32.safetensors",
-      "size": 605254808,
-      "sha256": "8e505d95dd1561d47abd43d4238fd40d9bb1ae9e147ed0a4cba778d76ae4db48"
-    }
-  },
-  "minimax-h3-image": {
-    "repo": "unsloth/MiniMax-H3-Image-GGUF",
-    "sd_build": 1088,
-    "sample": {
-      "steps": 6,
-      "method": "euler",
-      "sigmas": "minimax-h3-image",
-      "width": 1024,
-      "height": 1024
-    },
-    "diffusion": [
-      {
-        "name": "minimax_h3_image_pruned-Q8_0.gguf",
-        "gib": 80,
-        "size": 22026760928,
-        "sha256": "ff5ed88d968e9fc3c3352101592ba83f963879ae3118ce9ab9eb7946aad70255"
-      },
-      {
-        "name": "minimax_h3_image_pruned-Q4_K_M.gguf",
-        "gib": 24,
-        "size": 12721119968,
-        "sha256": "ef784687ff25a974191d00f941388060ef971286fbd2e98b2769fa78c8d599a8"
-      }
-    ],
-    "llm": [
-      {
-        "repo": "leejet/MiniMax-H3-GGUF",
-        "name": "qwen3vl_32b_minimax_h3-Q4_K_M.gguf",
-        "gib": 80,
-        "size": 18218065024,
-        "sha256": "11e6efe70a57ce7f4838c47bdbd1a1c4b8ce10e2b7747f1b065990b70f4b05fc"
-      },
-      {
-        "repo": "leejet/MiniMax-H3-GGUF",
-        "name": "qwen3vl_32b_minimax_h3-Q2_K_M.gguf",
-        "gib": 48,
-        "size": 13102161024,
-        "sha256": "a8ccadccd57ef34c838ffb8a7da8368bb554721b2760274a1d3b0df63960b997"
-      },
-      {
-        "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
-        "name": "Qwen3VL-4B-Instruct-Q8_0.gguf",
-        "gib": 16,
-        "size": 4280406144,
-        "sha256": "054721f478bc5fa6beffb7f38eae575d45298f88cbb8d2f83ef675a727863eb1",
-        "connector": "mmh3-4b-ClipProj-v3.1.safetensors"
-      }
-    ],
-    "connector": {
-      "repo": "NicoLab28/ClipProj-MiniMax-H3",
-      "name": "mmh3-4b-ClipProj-v3.1.safetensors",
-      "size": 26256128,
-      "sha256": "0184e5c8d666a131962506d21949c2d8a8c6f33445b7b5e347e9a7e0a5baa819"
-    },
-    "vision": {
-      "repo": "Qwen/Qwen3-VL-4B-Instruct-GGUF",
-      "name": "mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf",
-      "size": 453974304,
-      "sha256": "30ba2c7dd3127a4561b6cba9d13d0f711c91bdb38742e2f56d73c8cb596bd06d"
-    },
-    "vae": {
-      "repo": "Comfy-Org/MiniMax-H3-Image",
-      "name": "vae/minimax_h3_image_vae_fp16.safetensors",
-      "file": "minimax_h3_image_vae_fp16.safetensors",
-      "size": 1168505312,
-      "sha256": "d80e9c2e5cfc9844869961ff5a58c9a9e52182df6bfb30b26018dd7f348721af"
-    }
-  }
 }

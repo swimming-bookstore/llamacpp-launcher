@@ -1,8 +1,10 @@
 //! Pins. `catalog.json` is bundled. `LLAMACPP_CATALOG` replaces it without a rebuild.
 //! Flint is `ggml-org/Flint-GGUF`. Inkling is `ggml-org/Inkling-2-Mini-GGUF`.
-//! Qwen4 is `ggml-org/Qwen4-35B-A3B-GGUF`. The n-gram table stays on disk, so the
-//! quant marks are the resident weights, not the file size. Its tokenizer is
-//! `qwen4`, so the llama.cpp pin has to be b12969 or newer.
+//! Qwen4 is `ggml-org/Qwen4-35B-A3B-GGUF`, except BF16, which is
+//! `unsloth/Qwen4-35B-A3B-GGUF`. A quant may name its own repo. The n-gram
+//! table stays on disk, so the quant marks are the resident weights, not the
+//! file size. Its tokenizer is `qwen4`, so the llama.cpp pin has to be b12969
+//! or newer.
 //! MiniMax-H3 is the video model for stable-diffusion.cpp: the diffusion GGUF
 //! from `leejet/MiniMax-H3-GGUF`, plus the video VAE, audio VAE, and a text
 //! encoder small enough for this machine. MiniMax-H3-Image reuses that text
@@ -100,6 +102,10 @@ pub struct Model {
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Quant {
     pub hf: String,
+    /// Hugging Face repo for this quant. Empty uses the model repo, so one
+    /// model can pin quants from two repos.
+    #[serde(default)]
+    pub repo: String,
     pub gib: u64,
 }
 
@@ -211,6 +217,12 @@ fn require_model(name: &str, model: &Model) -> anyhow::Result<()> {
         if quant.hf.is_empty() {
             anyhow::bail!("catalog.json {name}.quants has an empty hf tag");
         }
+        if !quant.repo.is_empty() && !valid_hf_repo(&quant.repo) {
+            anyhow::bail!(
+                "catalog.json {name}.quants repo `{}` must be user/model",
+                quant.repo
+            );
+        }
     }
     if model.ctx_min.is_some() && model.ctx.is_none() {
         anyhow::bail!("catalog.json {name}.ctx_min requires ctx");
@@ -227,6 +239,26 @@ fn require_model(name: &str, model: &Model) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+fn valid_hf_repo(repo: &str) -> bool {
+    let Some((user, model)) = repo.split_once('/') else {
+        return false;
+    };
+    !user.is_empty()
+        && !model.is_empty()
+        && !model.contains('/')
+        && !repo.contains(':')
+        && !repo.contains(' ')
+}
+
+fn quant_hf(model: &Model, quant: &Quant) -> String {
+    let repo = if quant.repo.is_empty() {
+        &model.repo
+    } else {
+        &quant.repo
+    };
+    format!("{repo}:{}", quant.hf)
 }
 
 fn require_sha256(field: &str, value: &str) -> anyhow::Result<()> {
@@ -717,7 +749,7 @@ fn resolve_for(name: &str, machine: Machine, offload: bool) -> anyhow::Result<Mo
     let (quant, fits) = pick(&model.quants, machine, offload)
         .with_context(|| format!("catalog.json {key}.quants is empty"))?;
     Ok(ModelChoice {
-        hf: format!("{}:{}", model.repo, quant.hf),
+        hf: quant_hf(model, quant),
         ctx: context(model, fits),
         vision: model.vision,
         reasoning: model.reasoning,
@@ -833,6 +865,9 @@ mod tests {
         assert_eq!(pins.flint.repo, "ggml-org/Flint-GGUF");
         assert_eq!(pins.inkling.repo, "ggml-org/Inkling-2-Mini-GGUF");
         assert_eq!(pins.qwen4.repo, "ggml-org/Qwen4-35B-A3B-GGUF");
+        assert_eq!(pins.qwen4.quants[0].repo, "unsloth/Qwen4-35B-A3B-GGUF");
+        assert_eq!(pins.qwen4.quants[0].hf, "BF16");
+        assert!(pins.qwen4.quants[1].repo.is_empty());
         assert!(pins.inkling.vision);
         assert!(pins.inkling.reasoning);
         assert!(pins.inkling.thinking.is_empty());
@@ -964,6 +999,19 @@ mod tests {
             resolve_for("qwen4", q8, true).unwrap().hf,
             "ggml-org/Qwen4-35B-A3B-GGUF:Q8_0"
         );
+        let bf16 = Machine {
+            backend: Backend::Rocm,
+            vram: Some(96 * 1024 * 1024 * 1024),
+            ram: Some(64 * 1024 * 1024 * 1024),
+        };
+        assert_eq!(
+            resolve_for("qwen4", bf16, true).unwrap().hf,
+            "unsloth/Qwen4-35B-A3B-GGUF:BF16"
+        );
+        assert!(hf_matches(
+            "/cache/Qwen4-35B-A3B-BF16-00001-of-00003.gguf",
+            "unsloth/Qwen4-35B-A3B-GGUF:BF16"
+        ));
         let thinking = resolve_for("qwen4", q4, true).unwrap().thinking;
         assert_eq!(thinking.get("off").and_then(Option::as_deref), Some("off"));
         assert_eq!(thinking.get("low").and_then(Option::as_deref), Some("low"));

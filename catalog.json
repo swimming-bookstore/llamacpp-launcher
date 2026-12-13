@@ -98,6 +98,11 @@
         },
         "quants": [
             {
+                "repo": "unsloth/Qwen4-35B-A3B-GGUF",
+                "hf": "BF16",
+                "gib": 67
+            },
+            {
                 "hf": "Q8_0",
                 "gib": 35
             },
